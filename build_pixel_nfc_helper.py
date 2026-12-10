@@ -1,22 +1,21 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Pixel 11 Pro (Android 17) NFC 快捷開關 & Google 錢包自動開關 NFC — 完整 Android 專案產生器
+Pixel 11 Pro (Android 17) NFC 快捷開關 & Google 錢包自動開關 NFC — 完整 Android 專案產生器 (v1.1.0)
 ================================================================================
-功能說明：
+v1.1.0 重大更新（銀行 App 100% 相容版）：
+- 徹底移除無障礙服務（AccessibilityService），改用 Android 原生「使用量存取權（UsageStatsManager）」
+  搭配輕量級螢幕亮起偵測服務，徹底解決台灣各家銀行 App 因偵測無障礙服務而拒絕登入的問題。
+- 螢幕關閉時自動停止偵測迴圈，日常耗電極低；並支援鎖屏立即關閉 NFC。
+- 狀態機精準追蹤 Google 錢包內部頁面切換與指紋驗證彈窗，結帳過程不閃斷。
+
+核心功能：
 1. 頂端下拉「快速設定方塊（Quick Settings Tile）」：
    - 點一下直接切換 NFC 開/關（不跳轉系統 NFC 設定頁、不需多按一次、不需再跳出）。
    - 支援長按開啟設定頁面，並即時同步系統 NFC 狀態與圖示。
-   - 內建 Android 13–17「一鍵加入快速設定方塊」按鈕。
-2. Google 錢包（Google Wallet）自動開關 NFC：
-   - 透過輕量級、不讀取螢幕文字的無障礙服務（AccessibilityService）偵測前景 App。
-   - 開啟 Google 錢包（com.google.android.apps.walletnfcrel）或 Pixel 快捷錢包時，自動開啟 NFC。
-   - 離開 Google 錢包頁面（返回桌面、切換其他 App 或鎖定螢幕）時，自動關閉 NFC。
-   - 智慧忽略指紋/生物辨識視窗、鍵盤與系統浮層，避免感應結帳驗證到一半 NFC 被誤關。
-
-使用方式：
-  python build_pixel_nfc_helper.py
-  python build_pixel_nfc_helper.py --build   # 若本機已安裝 Gradle 與 Android SDK，自動編譯 APK
+2. Google 錢包（Google Wallet）自動開關 NFC（免無障礙服務）：
+   - 開啟 Google 錢包（com.google.android.apps.walletnfcrel）自動開啟 NFC。
+   - 離開 Google 錢包頁面（返回桌面、切換其他 App 或鎖定螢幕）自動關閉 NFC。
 """
 
 import argparse
@@ -36,10 +35,13 @@ PACKAGE_NAME = "com.pixel.nfchelper"
 
 def get_project_files() -> Dict[str, str]:
     """
-    回傳完整 Android 專案的所有檔案路徑與內容對照表。
+    回傳完整 Android 專案的所有檔案路徑與內容對照表（v1.1.0 免無障礙版）。
     設計相容於 Pixel 11 Pro（Android 17 / API 37）與 Android 12–17。
     """
     files: Dict[str, str] = {}
+
+    def with_pkg(template: str) -> str:
+        return template.replace("__PACKAGE_NAME__", PACKAGE_NAME)
 
     # --------------------------------------------------------------------------
     # 1. Gradle 建置與設定檔
@@ -89,55 +91,55 @@ zipStoreBase=GRADLE_USER_HOME
 zipStorePath=wrapper/dists
 """
 
-    files["app/build.gradle.kts"] = f"""\
-plugins {{
+    files["app/build.gradle.kts"] = with_pkg("""\
+plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
-}}
+}
 
-android {{
-    namespace = "{PACKAGE_NAME}"
+android {
+    namespace = "__PACKAGE_NAME__"
     compileSdk = 36
 
-    defaultConfig {{
-        applicationId = "{PACKAGE_NAME}"
+    defaultConfig {
+        applicationId = "__PACKAGE_NAME__"
         minSdk = 31
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
-    }}
+        versionCode = 2
+        versionName = "1.1.0"
+    }
 
-    buildTypes {{
-        release {{
+    buildTypes {
+        release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-        }}
-        debug {{
+        }
+        debug {
             isMinifyEnabled = false
-        }}
-    }}
+        }
+    }
 
-    compileOptions {{
+    compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }}
+    }
 
-    kotlinOptions {{
+    kotlinOptions {
         jvmTarget = "17"
-    }}
-}}
+    }
+}
 
-dependencies {{
+dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.activity:activity-ktx:1.10.1")
     implementation("com.google.android.material:material:1.12.0")
-}}
-"""
+}
+""")
 
     files["app/proguard-rules.pro"] = """\
 # 保留透過反射呼叫的 NfcAdapter 隱藏系統方法
@@ -149,19 +151,28 @@ dependencies {{
 """
 
     # --------------------------------------------------------------------------
-    # 2. AndroidManifest.xml（宣告 NFC、受保護權限、快捷方塊服務與無障礙服務）
+    # 2. AndroidManifest.xml（完全不含無障礙服務宣告，改用使用量存取權）
     # --------------------------------------------------------------------------
-    files["app/src/main/AndroidManifest.xml"] = f"""\
+    files["app/src/main/AndroidManifest.xml"] = """\
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
     <!-- 讀取 NFC 狀態與硬體控制權限 -->
     <uses-permission android:name="android.permission.NFC" />
-    <!-- 一鍵直接開關 NFC 必備的系統安全設定權限（需透過 ADB 或 Shizuku 一次性授權） -->
+    <!-- 一鍵直接開關 NFC 必備的系統安全設定權限（透過 ADB 或 Shizuku 一次性授權） -->
     <uses-permission
         android:name="android.permission.WRITE_SECURE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
+    <!-- 使用量存取權：取代無障礙服務以偵測 Google 錢包開啟與退出（銀行 App 友善） -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+    <!-- 輕量前景服務權限（僅於螢幕亮起時監測前景 App，不需無障礙權限） -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <uses-feature
         android:name="android.hardware.nfc"
@@ -199,29 +210,33 @@ dependencies {{
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
-            <!-- 告知 Pixel 系統此方塊為直接切換型開關 -->
             <meta-data
                 android:name="android.service.quicksettings.TOGGLEABLE_TILE"
                 android:value="true" />
-            <!-- false 讓系統於每次下拉狀態列時自動同步最新 NFC 狀態 -->
             <meta-data
                 android:name="android.service.quicksettings.ACTIVE_TILE"
                 android:value="false" />
         </service>
 
-        <!-- 功能 2：監測 Google 錢包進入與退出的無障礙服務 -->
+        <!-- 功能 2：免無障礙的 Google 錢包監測服務（使用 UsageStatsManager） -->
         <service
-            android:name=".WalletAccessibilityService"
-            android:exported="true"
-            android:label="@string/accessibility_service_label"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/wallet_accessibility_config" />
+            android:name=".WalletMonitorService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Monitors Google Wallet launch and exit via UsageStatsManager to automatically toggle NFC without using AccessibilityService." />
         </service>
+
+        <!-- 開機或更新後自動恢復錢包監測服務 -->
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
     </application>
 </manifest>
@@ -232,9 +247,9 @@ dependencies {{
     # --------------------------------------------------------------------------
     pkg_path = "app/src/main/java/" + PACKAGE_NAME.replace(".", "/")
 
-    # 3.1 Application：啟用 Pixel 原生 Material You 動態配色
-    files[f"{pkg_path}/PixelNfcApp.kt"] = f"""\
-package {PACKAGE_NAME}
+    # 3.1 Application
+    files[f"{pkg_path}/PixelNfcApp.kt"] = with_pkg("""\
+package __PACKAGE_NAME__
 
 import android.app.Application
 import com.google.android.material.color.DynamicColors
@@ -243,17 +258,17 @@ import com.google.android.material.color.DynamicColors
  * 應用程式進入點：
  * 自動套用 Pixel 原生 Material You 動態取色，完整支援淺色與深色模式。
  */
-class PixelNfcApp : Application() {{
-    override fun onCreate() {{
+class PixelNfcApp : Application() {
+    override fun onCreate() {
         super.onCreate()
         DynamicColors.applyToActivitiesIfAvailable(this)
-    }}
-}}
-"""
+    }
+}
+""")
 
-    # 3.2 AppPrefs：儲存使用者設定
-    files[f"{pkg_path}/AppPrefs.kt"] = f"""\
-package {PACKAGE_NAME}
+    # 3.2 AppPrefs
+    files[f"{pkg_path}/AppPrefs.kt"] = with_pkg("""\
+package __PACKAGE_NAME__
 
 import android.content.Context
 import android.content.SharedPreferences
@@ -261,7 +276,7 @@ import android.content.SharedPreferences
 /**
  * 集中管理偏好設定，控制 Google 錢包自動開關 NFC 的行為細節。
  */
-object AppPrefs {{
+object AppPrefs {
     private const val PREF_NAME = "pixel_nfc_helper_prefs"
     private const val KEY_AUTO_WALLET = "auto_wallet_enabled"
     private const val KEY_FORCE_OFF_ON_EXIT = "force_off_on_exit"
@@ -275,9 +290,9 @@ object AppPrefs {{
     fun isAutoWalletEnabled(context: Context): Boolean =
         prefs(context).getBoolean(KEY_AUTO_WALLET, true)
 
-    fun setAutoWalletEnabled(context: Context, enabled: Boolean) {{
+    fun setAutoWalletEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_AUTO_WALLET, enabled).apply()
-    }}
+    }
 
     /**
      * 退出 Google 錢包時是否強制關閉 NFC：
@@ -287,142 +302,143 @@ object AppPrefs {{
     fun isForceOffOnExit(context: Context): Boolean =
         prefs(context).getBoolean(KEY_FORCE_OFF_ON_EXIT, true)
 
-    fun setForceOffOnExit(context: Context, forceOff: Boolean) {{
+    fun setForceOffOnExit(context: Context, forceOff: Boolean) {
         prefs(context).edit().putBoolean(KEY_FORCE_OFF_ON_EXIT, forceOff).apply()
-    }}
+    }
 
     /** 在 Google 錢包畫面直接按電源鍵鎖定螢幕時，是否同步自動關閉 NFC */
     fun isOffOnScreenOff(context: Context): Boolean =
         prefs(context).getBoolean(KEY_OFF_ON_SCREEN_OFF, true)
 
-    fun setOffOnScreenOff(context: Context, enabled: Boolean) {{
+    fun setOffOnScreenOff(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_OFF_ON_SCREEN_OFF, enabled).apply()
-    }}
+    }
 
     /** 離開 Google 錢包後的延遲關閉毫秒數（預設 1200ms，避免結帳畫面跳轉中斷感應） */
     fun getExitDelayMs(context: Context): Long =
         prefs(context).getLong(KEY_EXIT_DELAY_MS, 1200L)
 
-    fun setExitDelayMs(context: Context, delayMs: Long) {{
+    fun setExitDelayMs(context: Context, delayMs: Long) {
         prefs(context).edit().putLong(KEY_EXIT_DELAY_MS, delayMs).apply()
-    }}
-}}
-"""
+    }
+}
+""")
 
-    # 3.3 NfcController：核心 NFC 硬體開關控制器
-    files[f"{pkg_path}/NfcController.kt"] = f"""\
-package {PACKAGE_NAME}
+    # 3.3 NfcController（含 NFC 控制與 UsageStats 權限檢查）
+    files[f"{pkg_path}/NfcController.kt"] = with_pkg("""\
+package __PACKAGE_NAME__
 
 import android.Manifest
+import android.app.AppOpsManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
 import android.nfc.NfcAdapter
+import android.os.Process
 import android.service.quicksettings.TileService
 import android.util.Log
 
 /**
- * NFC 硬體控制核心：
- * 利用 Android @SystemApi 方法 NfcAdapter.enable() / disable()，
- * 搭配一次性授權的 WRITE_SECURE_SETTINGS 權限，免 Root 直接開關 NFC。
+ * NFC 硬體控制與權限檢查核心：
+ * - 利用 NfcAdapter.enable() / disable() 搭配 WRITE_SECURE_SETTINGS 免 Root 直接開關 NFC。
+ * - 提供 UsageStats（使用量存取權）檢查，取代容易被銀行 App 攔截的無障礙服務。
  */
-object NfcController {{
+object NfcController {
     private const val TAG = "NfcController"
 
-    /** 取得裝置預設 NFC 介面卡 */
     fun getAdapter(context: Context): NfcAdapter? =
         NfcAdapter.getDefaultAdapter(context.applicationContext)
 
-    /** 檢查硬體是否支援 NFC */
     fun isNfcSupported(context: Context): Boolean = getAdapter(context) != null
 
-    /** 讀取目前 NFC 是否為開啟狀態 */
     fun isNfcEnabled(context: Context): Boolean = getAdapter(context)?.isEnabled == true
 
     /** 檢查是否已透過 ADB / Shizuku 取得 WRITE_SECURE_SETTINGS 權限 */
-    fun hasSecureSettingsPermission(context: Context): Boolean {{
+    fun hasSecureSettingsPermission(context: Context): Boolean {
         return context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) ==
             PackageManager.PERMISSION_GRANTED
-    }}
+    }
 
-    /**
-     * 直接設定 NFC 開啟或關閉。
-     * @param enable true 為開啟 NFC，false 為關閉 NFC
-     * @return 指令是否成功送出至系統 NFC 服務
-     */
-    fun setNfcEnabled(context: Context, enable: Boolean): Boolean {{
-        val adapter = getAdapter(context) ?: run {{
+    /** 檢查是否已取得「使用量存取權（PACKAGE_USAGE_STATS）」 */
+    fun hasUsageStatsPermission(context: Context): Boolean {
+        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager
+            ?: return false
+        val mode = appOps.unsafeCheckOpNoThrow(
+            AppOpsManager.OPSTR_GET_USAGE_STATS,
+            Process.myUid(),
+            context.packageName
+        )
+        return mode == AppOpsManager.MODE_ALLOWED
+    }
+
+    /** 直接設定 NFC 開啟或關閉 */
+    fun setNfcEnabled(context: Context, enable: Boolean): Boolean {
+        val adapter = getAdapter(context) ?: run {
             Log.w(TAG, "裝置不支援 NFC 或無法取得 NfcAdapter")
             return false
-        }}
+        }
 
-        if (!hasSecureSettingsPermission(context)) {{
+        if (!hasSecureSettingsPermission(context)) {
             Log.w(TAG, "尚未授予 WRITE_SECURE_SETTINGS 權限，無法直接切換 NFC")
             return false
-        }}
+        }
 
-        // 若目前已經是目標狀態，無需重複呼叫系統服務
-        if (adapter.isEnabled == enable) {{
+        if (adapter.isEnabled == enable) {
             requestTileRefresh(context)
             return true
-        }}
+        }
 
-        return try {{
-            val result = if (enable) {{
+        return try {
+            val result = if (enable) {
                 val enableMethod = NfcAdapter::class.java.getMethod("enable")
                 enableMethod.invoke(adapter) as? Boolean ?: false
-            }} else {{
+            } else {
                 invokeDisable(adapter)
-            }}
+            }
             Log.i(TAG, "設定 NFC 狀態 -> $enable，結果：$result")
             requestTileRefresh(context)
             result
-        }} catch (e: SecurityException) {{
+        } catch (e: SecurityException) {
             Log.e(TAG, "權限不足，無法切換 NFC", e)
             false
-        }} catch (e: Exception) {{
+        } catch (e: Exception) {
             Log.e(TAG, "呼叫系統 NFC 切換方法時發生例外", e)
             false
-        }}
-    }}
+        }
+    }
 
-    /**
-     * 嘗試呼叫 NfcAdapter.disable()，並提供 disable(boolean persist) 備援。
-     */
-    private fun invokeDisable(adapter: NfcAdapter): Boolean {{
-        return try {{
+    private fun invokeDisable(adapter: NfcAdapter): Boolean {
+        return try {
             val disableMethod = NfcAdapter::class.java.getMethod("disable")
             disableMethod.invoke(adapter) as? Boolean ?: false
-        }} catch (e: NoSuchMethodException) {{
+        } catch (e: NoSuchMethodException) {
             val disablePersistMethod =
                 NfcAdapter::class.java.getMethod("disable", Boolean::class.javaPrimitiveType)
             disablePersistMethod.invoke(adapter, true) as? Boolean ?: false
-        }}
-    }}
+        }
+    }
 
-    /** 一鍵反轉目前的 NFC 開關狀態 */
-    fun toggleNfc(context: Context): Boolean {{
+    fun toggleNfc(context: Context): Boolean {
         val targetState = !isNfcEnabled(context)
         return setNfcEnabled(context, targetState)
-    }}
+    }
 
-    /** 主動通知系統刷新頂端下拉的快速設定方塊狀態 */
-    fun requestTileRefresh(context: Context) {{
-        try {{
+    fun requestTileRefresh(context: Context) {
+        try {
             TileService.requestListeningState(
                 context.applicationContext,
                 ComponentName(context.applicationContext, NfcQuickTileService::class.java)
             )
-        }} catch (e: Exception) {{
+        } catch (e: Exception) {
             Log.w(TAG, "要求刷新快速設定方塊失敗", e)
-        }}
-    }}
-}}
-"""
+        }
+    }
+}
+""")
 
     # 3.4 NfcQuickTileService：功能 1 — 頂端下拉一鍵開關 NFC 方塊
-    files[f"{pkg_path}/NfcQuickTileService.kt"] = f"""\
-package {PACKAGE_NAME}
+    files[f"{pkg_path}/NfcQuickTileService.kt"] = with_pkg("""\
+package __PACKAGE_NAME__
 
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -441,130 +457,124 @@ import android.util.Log
  * - 已授權時：按一下直接開/關 NFC，不跳轉設定頁面、不收合下拉選單。
  * - 未授權時：開啟本 App 的設定教學頁面，協助使用者完成一次性權限授權。
  */
-class NfcQuickTileService : TileService() {{
+class NfcQuickTileService : TileService() {
 
-    companion object {{
+    companion object {
         private const val TAG = "NfcQuickTileService"
-    }}
+    }
 
     private var receiverRegistered = false
 
-    /** 監聽系統 NFC 狀態變更廣播，確保下拉方塊圖示與文字即時同步 */
-    private val nfcStateReceiver = object : BroadcastReceiver() {{
-        override fun onReceive(context: Context?, intent: Intent?) {{
-            if (intent?.action == NfcAdapter.ACTION_ADAPTER_STATE_CHANGED) {{
+    private val nfcStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == NfcAdapter.ACTION_ADAPTER_STATE_CHANGED) {
                 val state = intent.getIntExtra(
                     NfcAdapter.EXTRA_ADAPTER_STATE,
                     NfcAdapter.STATE_OFF
                 )
                 updateTileForState(state)
-            }}
-        }}
-    }}
+            }
+        }
+    }
 
-    override fun onStartListening() {{
+    override fun onStartListening() {
         super.onStartListening()
         registerNfcReceiver()
         syncCurrentNfcState()
-    }}
+    }
 
-    override fun onStopListening() {{
+    override fun onStopListening() {
         unregisterNfcReceiver()
         super.onStopListening()
-    }}
+    }
 
-    override fun onClick() {{
+    override fun onClick() {
         super.onClick()
-        if (!NfcController.isNfcSupported(this)) {{
+        if (!NfcController.isNfcSupported(this)) {
             updateTileUnavailable()
             return
-        }}
+        }
 
-        // 尚未授予 WRITE_SECURE_SETTINGS 時，引導至 App 內完成一次性授權
-        if (!NfcController.hasSecureSettingsPermission(this)) {{
+        if (!NfcController.hasSecureSettingsPermission(this)) {
             openSetupActivity()
             return
-        }}
+        }
 
-        // 直接執行一鍵切換（完全不開啟系統 NFC 設定頁）
+        // 若背景錢包監測服務尚未啟動且使用者有啟用，順便喚醒確保穩定
+        WalletMonitorService.syncServiceState(this)
+
         val targetEnable = !NfcController.isNfcEnabled(this)
-
-        // 先行更新過渡態提供即時觸控回饋，再呼叫硬體切換
         updateTileForState(
             if (targetEnable) NfcAdapter.STATE_TURNING_ON else NfcAdapter.STATE_TURNING_OFF
         )
 
         val success = NfcController.setNfcEnabled(this, targetEnable)
-        if (!success) {{
-            // 若呼叫失敗，恢復顯示實際硬體狀態
+        if (!success) {
             syncCurrentNfcState()
-        }}
-    }}
+        }
+    }
 
-    /** 讀取目前硬體狀態並更新方塊顯示 */
-    private fun syncCurrentNfcState() {{
-        if (!NfcController.isNfcSupported(this)) {{
+    private fun syncCurrentNfcState() {
+        if (!NfcController.isNfcSupported(this)) {
             updateTileUnavailable()
             return
-        }}
-        val currentState = if (NfcController.isNfcEnabled(this)) {{
+        }
+        val currentState = if (NfcController.isNfcEnabled(this)) {
             NfcAdapter.STATE_ON
-        }} else {{
+        } else {
             NfcAdapter.STATE_OFF
-        }}
+        }
         updateTileForState(currentState)
-    }}
+    }
 
-    /** 依據系統 NFC 四種狀態更新方塊高亮、圖示與副標題 */
-    private fun updateTileForState(nfcState: Int) {{
+    private fun updateTileForState(nfcState: Int) {
         val tile = qsTile ?: return
         tile.label = getString(R.string.tile_label)
 
-        when (nfcState) {{
-            NfcAdapter.STATE_ON -> {{
+        when (nfcState) {
+            NfcAdapter.STATE_ON -> {
                 tile.state = Tile.STATE_ACTIVE
                 tile.icon = Icon.createWithResource(this, R.drawable.ic_nfc_on)
                 tile.subtitle = getString(R.string.tile_state_on)
-            }}
-            NfcAdapter.STATE_TURNING_ON -> {{
+            }
+            NfcAdapter.STATE_TURNING_ON -> {
                 tile.state = Tile.STATE_ACTIVE
                 tile.icon = Icon.createWithResource(this, R.drawable.ic_nfc_on)
                 tile.subtitle = getString(R.string.tile_state_turning_on)
-            }}
-            NfcAdapter.STATE_TURNING_OFF -> {{
+            }
+            NfcAdapter.STATE_TURNING_OFF -> {
                 tile.state = Tile.STATE_INACTIVE
                 tile.icon = Icon.createWithResource(this, R.drawable.ic_nfc_off)
                 tile.subtitle = getString(R.string.tile_state_turning_off)
-            }}
-            else -> {{
+            }
+            else -> {
                 tile.state = Tile.STATE_INACTIVE
                 tile.icon = Icon.createWithResource(this, R.drawable.ic_nfc_off)
-                tile.subtitle = if (NfcController.hasSecureSettingsPermission(this)) {{
+                tile.subtitle = if (NfcController.hasSecureSettingsPermission(this)) {
                     getString(R.string.tile_state_off)
-                }} else {{
+                } else {
                     getString(R.string.tile_state_need_setup)
-                }}
-            }}
-        }}
+                }
+            }
+        }
         tile.updateTile()
-    }}
+    }
 
-    private fun updateTileUnavailable() {{
+    private fun updateTileUnavailable() {
         val tile = qsTile ?: return
         tile.state = Tile.STATE_UNAVAILABLE
         tile.label = getString(R.string.tile_label)
         tile.subtitle = getString(R.string.tile_state_unavailable)
         tile.icon = Icon.createWithResource(this, R.drawable.ic_nfc_off)
         tile.updateTile()
-    }}
+    }
 
-    /** 相容 Android 14–17 規範：使用 PendingIntent 開啟主畫面 */
-    private fun openSetupActivity() {{
-        val intent = Intent(this, MainActivity::class.java).apply {{
+    private fun openSetupActivity() {
+        val intent = Intent(this, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        }}
-        try {{
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {{
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 val pendingIntent = PendingIntent.getActivity(
                     this,
                     1001,
@@ -572,75 +582,89 @@ class NfcQuickTileService : TileService() {{
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
                 startActivityAndCollapse(pendingIntent)
-            }} else {{
+            } else {
                 @Suppress("DEPRECATION")
                 startActivityAndCollapse(intent)
-            }}
-        }} catch (e: Exception) {{
+            }
+        } catch (e: Exception) {
             Log.e(TAG, "開啟設定畫面失敗", e)
-        }}
-    }}
+        }
+    }
 
-    private fun registerNfcReceiver() {{
+    private fun registerNfcReceiver() {
         if (receiverRegistered) return
         val filter = IntentFilter(NfcAdapter.ACTION_ADAPTER_STATE_CHANGED)
-        try {{
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {{
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 registerReceiver(nfcStateReceiver, filter, Context.RECEIVER_EXPORTED)
-            }} else {{
+            } else {
                 @Suppress("UnspecifiedRegisterReceiverFlag")
                 registerReceiver(nfcStateReceiver, filter)
-            }}
+            }
             receiverRegistered = true
-        }} catch (e: Exception) {{
+        } catch (e: Exception) {
             Log.e(TAG, "註冊 NFC 狀態廣播失敗", e)
-        }}
-    }}
+        }
+    }
 
-    private fun unregisterNfcReceiver() {{
+    private fun unregisterNfcReceiver() {
         if (!receiverRegistered) return
-        try {{
+        try {
             unregisterReceiver(nfcStateReceiver)
-        }} catch (e: Exception) {{
+        } catch (e: Exception) {
             Log.w(TAG, "取消註冊 NFC 狀態廣播失敗", e)
-        }} finally {{
+        } finally {
             receiverRegistered = false
-        }}
-    }}
-}}
-"""
+        }
+    }
+}
+""")
 
-    # 3.5 WalletAccessibilityService：功能 2 — Google 錢包自動開關 NFC 服務
-    files[f"{pkg_path}/WalletAccessibilityService.kt"] = f"""\
-package {PACKAGE_NAME}
+    # 3.5 WalletMonitorService：功能 2 — 免無障礙的 Google 錢包監測服務
+    files[f"{pkg_path}/WalletMonitorService.kt"] = with_pkg("""\
+package __PACKAGE_NAME__
 
-import android.accessibilityservice.AccessibilityService
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Handler
+import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.util.Log
-import android.view.accessibility.AccessibilityEvent
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 
 /**
- * 功能 2：監控 Google 錢包開啟與退出，自動控制 NFC 開關。
+ * 功能 2（免無障礙版）：透過 UsageStatsManager（使用量存取權）偵測 Google 錢包開啟與退出。
  *
- * 隱私保護設計：
- * - canRetrieveWindowContent="false"，完全不讀取畫面文字、卡片資訊或密碼。
- * - 僅接收前景視窗切換的套件名稱（packageName）與類別名稱（className）。
+ * 銀行 App 相容性：
+ * - 完全不使用 AccessibilityService，避免台灣銀行 App 防詐騙機制阻擋登入。
  *
- * 穩定度設計：
- * - 自動忽略指紋驗證視窗、輸入法、Google Play 服務驗證彈窗與系統通知列，
- *   避免使用者正在驗證身分結帳時 NFC 被誤判退出而提前關閉。
- * - 支援鎖定螢幕（ACTION_SCREEN_OFF）時同步關閉 NFC。
+ * 省電與精準度設計：
+ * - 螢幕關閉（ACTION_SCREEN_OFF）時立即停止輪詢迴圈，待機零耗電。
+ * - 追蹤 Google 錢包內所有活躍頁面（activeWalletActivities），
+ *   內部切換卡片頁或彈出指紋辨識視窗時絕不會誤關 NFC。
  */
-class WalletAccessibilityService : AccessibilityService() {{
+class WalletMonitorService : Service() {
 
-    companion object {{
-        private const val TAG = "WalletA11yService"
+    companion object {
+        private const val TAG = "WalletMonitorService"
+        private const val CHANNEL_ID = "wallet_monitor_channel"
+        private const val NOTIFICATION_ID = 2001
+
+        /** 螢幕亮起時的偵測間隔（毫秒）：兼顧即時反應與極低耗電 */
+        private const val POLL_INTERVAL_MS = 550L
 
         /** Google 錢包官方套件名稱 */
         private const val GOOGLE_WALLET_PACKAGE = "com.google.android.apps.walletnfcrel"
@@ -652,156 +676,389 @@ class WalletAccessibilityService : AccessibilityService() {{
             "com.android.permissioncontroller",       // 系統權限對話框
             "android"                                 // 系統選擇器/自動填入浮層
         )
-    }}
+
+        @Volatile
+        var isRunning: Boolean = false
+            private set
+
+        /** 依據使用者設定與權限狀態，自動啟動或停止監測服務 */
+        fun syncServiceState(context: Context) {
+            val appCtx = context.applicationContext
+            val shouldRun = AppPrefs.isAutoWalletEnabled(appCtx) &&
+                NfcController.hasUsageStatsPermission(appCtx)
+
+            if (shouldRun) {
+                if (!isRunning) {
+                    start(appCtx)
+                }
+            } else {
+                if (isRunning) {
+                    stop(appCtx)
+                }
+            }
+        }
+
+        fun start(context: Context) {
+            val appCtx = context.applicationContext
+            val intent = Intent(appCtx, WalletMonitorService::class.java)
+            try {
+                ContextCompat.startForegroundService(appCtx, intent)
+            } catch (e: Exception) {
+                Log.w(TAG, "無法從目前狀態啟動前景監測服務", e)
+            }
+        }
+
+        fun stop(context: Context) {
+            val appCtx = context.applicationContext
+            try {
+                appCtx.stopService(Intent(appCtx, WalletMonitorService::class.java))
+            } catch (e: Exception) {
+                Log.w(TAG, "停止監測服務失敗", e)
+            }
+        }
+    }
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private lateinit var usageStatsManager: UsageStatsManager
+    private lateinit var powerManager: PowerManager
+
+    private var isPolling = false
+    private var screenReceiverRegistered = false
+    private var lastEventTimestamp = 0L
+
     private var isWalletActive = false
     private var nfcWasEnabledBeforeWallet = false
-    private var screenReceiverRegistered = false
+    private val activeWalletActivities = mutableSetOf<String>()
 
-    /** 延遲關閉 NFC 的排程工作（防抖動，避免錢包內部切頁閃斷） */
-    private val pendingDisableRunnable = Runnable {{
-        if (!isWalletActive && AppPrefs.isAutoWalletEnabled(this)) {{
+    /** 輪詢前景切換事件的排程工作 */
+    private val pollRunnable = object : Runnable {
+        override fun run() {
+            if (!isPolling) return
+
+            if (!AppPrefs.isAutoWalletEnabled(this@WalletMonitorService) ||
+                !NfcController.hasUsageStatsPermission(this@WalletMonitorService)
+            ) {
+                stopSelf()
+                return
+            }
+
+            if (!powerManager.isInteractive) {
+                stopPolling()
+                return
+            }
+
+            try {
+                pollUsageEvents()
+            } catch (e: Exception) {
+                Log.e(TAG, "讀取使用量事件時發生例外", e)
+            }
+
+            mainHandler.postDelayed(this, POLL_INTERVAL_MS)
+        }
+    }
+
+    /** 延遲關閉 NFC 的排程工作（防抖動，避免感應跳轉中斷） */
+    private val pendingDisableRunnable = Runnable {
+        if (!isWalletActive && AppPrefs.isAutoWalletEnabled(this)) {
             val shouldDisable = AppPrefs.isForceOffOnExit(this) || !nfcWasEnabledBeforeWallet
-            if (shouldDisable && NfcController.isNfcEnabled(this)) {{
+            if (shouldDisable && NfcController.isNfcEnabled(this)) {
                 Log.i(TAG, "已離開 Google 錢包，自動關閉 NFC")
                 NfcController.setNfcEnabled(this, false)
-            }}
-        }}
-    }}
+            }
+        }
+    }
 
-    /** 監聽螢幕關閉事件：若在 Google 錢包畫面直接鎖屏，同步關閉 NFC */
-    private val screenOffReceiver = object : BroadcastReceiver() {{
-        override fun onReceive(context: Context?, intent: Intent?) {{
-            if (intent?.action == Intent.ACTION_SCREEN_OFF) {{
-                if (isWalletActive && AppPrefs.isAutoWalletEnabled(this@WalletAccessibilityService) &&
-                    AppPrefs.isOffOnScreenOff(this@WalletAccessibilityService)
-                ) {{
-                    Log.i(TAG, "於 Google 錢包畫面鎖定螢幕，自動關閉 NFC")
-                    onWalletExited(immediate = true)
-                }}
-            }}
-        }}
-    }}
+    /** 監聽螢幕亮起與關閉：熄屏停止輪詢省電，亮屏立刻恢復監測 */
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    stopPolling()
+                    if (isWalletActive &&
+                        AppPrefs.isAutoWalletEnabled(this@WalletMonitorService) &&
+                        AppPrefs.isOffOnScreenOff(this@WalletMonitorService)
+                    ) {
+                        Log.i(TAG, "於 Google 錢包畫面鎖定螢幕，立即關閉 NFC")
+                        activeWalletActivities.clear()
+                        onWalletExited(immediate = true)
+                    }
+                }
+                Intent.ACTION_SCREEN_ON,
+                Intent.ACTION_USER_PRESENT -> {
+                    startPolling()
+                }
+            }
+        }
+    }
 
-    override fun onServiceConnected() {{
-        super.onServiceConnected()
-        registerScreenOffReceiver()
-        Log.i(TAG, "Google 錢包 NFC 自動控制服務已啟動")
-    }}
+    override fun onCreate() {
+        super.onCreate()
+        usageStatsManager = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+        powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {{
-        if (event == null) return
-        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
-        if (!AppPrefs.isAutoWalletEnabled(this)) return
+        createNotificationChannel()
+        startForegroundSafely()
+        registerScreenReceiver()
 
-        val packageName = event.packageName?.toString() ?: return
-        val className = event.className?.toString() ?: ""
+        isRunning = true
+        lastEventTimestamp = System.currentTimeMillis() - 2_000L
 
-        // 1. 判斷是否進入 Google 錢包（包含 Pixel 系統的快速存取錢包）
-        val isWalletApp = packageName == GOOGLE_WALLET_PACKAGE
-        val isPixelQuickWallet = packageName == "com.android.systemui" &&
-            className.contains("Wallet", ignoreCase = true)
+        if (powerManager.isInteractive) {
+            startPolling()
+        }
+        Log.i(TAG, "Google 錢包監測服務（免無障礙版）已啟動")
+    }
 
-        if (isWalletApp || isPixelQuickWallet) {{
-            onWalletEntered()
-            return
-        }}
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!AppPrefs.isAutoWalletEnabled(this) || !NfcController.hasUsageStatsPermission(this)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (powerManager.isInteractive && !isPolling) {
+            startPolling()
+        }
+        return START_STICKY
+    }
 
-        // 2. 若目前不在錢包狀態中，其他 App 切換不需處理
-        if (!isWalletActive) return
+    override fun onBind(intent: Intent?): IBinder? = null
 
-        // 3. 若為系統 UI（例如指紋辨識彈窗、音量條、下拉狀態列）
-        if (packageName == "com.android.systemui") {{
-            // 若使用者在鎖定畫面關閉快捷錢包回到鎖屏主畫面，才視為退出
-            val isReturningToKeyguard = className.contains("Keyguard", ignoreCase = true) &&
-                !className.contains("Biometric", ignoreCase = true)
-            if (isReturningToKeyguard) {{
+    override fun onDestroy() {
+        isRunning = false
+        stopPolling()
+        mainHandler.removeCallbacks(pendingDisableRunnable)
+        unregisterScreenReceiver()
+        super.onDestroy()
+        Log.i(TAG, "Google 錢包監測服務已停止")
+    }
+
+    private fun startPolling() {
+        if (isPolling) return
+        isPolling = true
+        // 重新開始輪詢時，只讀取最近 1.5 秒內的新事件，避免誤觸舊紀錄
+        lastEventTimestamp = maxOf(lastEventTimestamp, System.currentTimeMillis() - 1_500L)
+        mainHandler.removeCallbacks(pollRunnable)
+        mainHandler.post(pollRunnable)
+    }
+
+    private fun stopPolling() {
+        isPolling = false
+        mainHandler.removeCallbacks(pollRunnable)
+    }
+
+    /** 透過 UsageStatsManager 取得最新 App 切換事件 */
+    private fun pollUsageEvents() {
+        val now = System.currentTimeMillis()
+        val begin = if (lastEventTimestamp > 0L) {
+            maxOf(lastEventTimestamp - 200L, now - 10_000L)
+        } else {
+            now - 3_000L
+        }
+
+        val events = usageStatsManager.queryEvents(begin, now) ?: return
+        val event = UsageEvents.Event()
+        var newestTimestamp = lastEventTimestamp
+
+        while (events.hasNextEvent()) {
+            events.getNextEvent(event)
+            if (event.timeStamp <= lastEventTimestamp) continue
+            if (event.timeStamp > newestTimestamp) {
+                newestTimestamp = event.timeStamp
+            }
+            handleUsageEvent(event)
+        }
+
+        lastEventTimestamp = newestTimestamp
+    }
+
+    private fun handleUsageEvent(event: UsageEvents.Event) {
+        val pkg = event.packageName ?: return
+        val cls = event.className ?: ""
+
+        when (event.eventType) {
+            UsageEvents.Event.ACTIVITY_RESUMED -> {
+                val isWalletApp = pkg == GOOGLE_WALLET_PACKAGE
+                val isPixelQuickWallet = pkg == "com.android.systemui" &&
+                    cls.contains("Wallet", ignoreCase = true)
+
+                if (isWalletApp || isPixelQuickWallet) {
+                    if (cls.isNotEmpty()) {
+                        activeWalletActivities.add(cls)
+                    }
+                    onWalletEntered()
+                    return
+                }
+
+                if (!isWalletActive) return
+
+                if (pkg == "com.android.systemui") {
+                    val isReturningToKeyguard = cls.contains("Keyguard", ignoreCase = true) &&
+                        !cls.contains("Biometric", ignoreCase = true)
+                    if (isReturningToKeyguard) {
+                        activeWalletActivities.clear()
+                        onWalletExited(immediate = false)
+                    }
+                    return
+                }
+
+                if (pkg in TRANSIENT_PACKAGES) {
+                    return
+                }
+
+                // 使用者已切回桌面（Pixel Launcher）或開啟其他 App
+                Log.d(TAG, "偵測到離開 Google 錢包，切換至：$pkg ($cls)")
+                activeWalletActivities.clear()
                 onWalletExited(immediate = false)
-            }}
-            return
-        }}
+            }
 
-        // 4. 忽略常見暫態浮層（鍵盤、驗證視窗等）
-        if (packageName in TRANSIENT_PACKAGES) {{
-            return
-        }}
+            UsageEvents.Event.ACTIVITY_STOPPED -> {
+                // 處理鎖屏快捷錢包直接關閉回到鎖屏（沒有其他 Activity 啟動）的情境
+                if (pkg == GOOGLE_WALLET_PACKAGE && isWalletActive) {
+                    if (cls.isNotEmpty()) {
+                        activeWalletActivities.remove(cls)
+                    }
+                    if (activeWalletActivities.isEmpty()) {
+                        Log.d(TAG, "Google 錢包所有前景頁面皆已退至背景")
+                        onWalletExited(immediate = false)
+                    }
+                }
+            }
+        }
+    }
 
-        // 5. 已切換至其他 App 或 Pixel 桌面（com.google.android.apps.nexuslauncher）
-        Log.d(TAG, "偵測到離開錢包，切換至：$packageName ($className)")
-        onWalletExited(immediate = false)
-    }}
-
-    /** 進入 Google 錢包頁面：取消任何待關閉任務並立即開啟 NFC */
-    private fun onWalletEntered() {{
+    private fun onWalletEntered() {
         mainHandler.removeCallbacks(pendingDisableRunnable)
 
-        if (!isWalletActive) {{
+        if (!isWalletActive) {
             nfcWasEnabledBeforeWallet = NfcController.isNfcEnabled(this)
             isWalletActive = true
-            Log.i(TAG, "開啟 Google 錢包（進入前 NFC 狀態：$nfcWasEnabledBeforeWallet）")
-        }}
+            Log.i(TAG, "偵測到開啟 Google 錢包（進入前 NFC 狀態：$nfcWasEnabledBeforeWallet）")
+        }
 
-        if (!NfcController.isNfcEnabled(this)) {{
+        if (!NfcController.isNfcEnabled(this)) {
             NfcController.setNfcEnabled(this, true)
-        }}
-    }}
+        }
+    }
 
-    /** 退出 Google 錢包頁面：依照設定延遲或立即關閉 NFC */
-    private fun onWalletExited(immediate: Boolean) {{
+    private fun onWalletExited(immediate: Boolean) {
         isWalletActive = false
         mainHandler.removeCallbacks(pendingDisableRunnable)
 
         val delayMs = if (immediate) 0L else AppPrefs.getExitDelayMs(this)
-        if (delayMs <= 0L) {{
+        if (delayMs <= 0L) {
             pendingDisableRunnable.run()
-        }} else {{
+        } else {
             mainHandler.postDelayed(pendingDisableRunnable, delayMs)
-        }}
-    }}
+        }
+    }
 
-    override fun onInterrupt() {{
-        mainHandler.removeCallbacks(pendingDisableRunnable)
-    }}
+    private fun createNotificationChannel() {
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            getString(R.string.monitor_channel_name),
+            NotificationManager.IMPORTANCE_MIN
+        ).apply {
+            description = getString(R.string.monitor_channel_desc)
+            setShowBadge(false)
+        }
+        manager.createNotificationChannel(channel)
+    }
 
-    override fun onDestroy() {{
-        mainHandler.removeCallbacks(pendingDisableRunnable)
-        unregisterScreenOffReceiver()
-        super.onDestroy()
-    }}
+    private fun buildNotification(): Notification {
+        val openAppIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            2002,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
 
-    private fun registerScreenOffReceiver() {{
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_nfc_on)
+            .setContentTitle(getString(R.string.monitor_notif_title))
+            .setContentText(getString(R.string.monitor_notif_text))
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setOngoing(true)
+            .setSilent(true)
+            .setContentIntent(pendingIntent)
+            .build()
+    }
+
+    private fun startForegroundSafely() {
+        val notification = buildNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun registerScreenReceiver() {
         if (screenReceiverRegistered) return
-        val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
-        try {{
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {{
-                registerReceiver(screenOffReceiver, filter, Context.RECEIVER_EXPORTED)
-            }} else {{
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(screenReceiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
                 @Suppress("UnspecifiedRegisterReceiverFlag")
-                registerReceiver(screenOffReceiver, filter)
-            }}
+                registerReceiver(screenReceiver, filter)
+            }
             screenReceiverRegistered = true
-        }} catch (e: Exception) {{
-            Log.e(TAG, "註冊螢幕關閉廣播失敗", e)
-        }}
-    }}
+        } catch (e: Exception) {
+            Log.e(TAG, "註冊螢幕狀態廣播失敗", e)
+        }
+    }
 
-    private fun unregisterScreenOffReceiver() {{
+    private fun unregisterScreenReceiver() {
         if (!screenReceiverRegistered) return
-        try {{
-            unregisterReceiver(screenOffReceiver)
-        }} catch (e: Exception) {{
-            Log.w(TAG, "取消註冊螢幕關閉廣播失敗", e)
-        }} finally {{
+        try {
+            unregisterReceiver(screenReceiver)
+        } catch (e: Exception) {
+            Log.w(TAG, "取消註冊螢幕狀態廣播失敗", e)
+        } finally {
             screenReceiverRegistered = false
-        }}
-    }}
-}}
-"""
+        }
+    }
+}
+""")
 
-    # 3.6 MainActivity：主介面與權限設定中心
-    files[f"{pkg_path}/MainActivity.kt"] = f"""\
-package {PACKAGE_NAME}
+    # 3.6 BootReceiver：開機自動恢復背景監測
+    files[f"{pkg_path}/BootReceiver.kt"] = with_pkg("""\
+package __PACKAGE_NAME__
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+
+/**
+ * 手機重新開機或 App 更新後，自動恢復 Google 錢包監測服務。
+ */
+class BootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context?, intent: Intent?) {
+        if (context == null || intent == null) return
+        when (intent.action) {
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                WalletMonitorService.syncServiceState(context)
+            }
+        }
+    }
+}
+""")
+
+    # 3.7 MainActivity：主介面與權限設定中心（免無障礙版）
+    files[f"{pkg_path}/MainActivity.kt"] = with_pkg("""\
+package __PACKAGE_NAME__
 
 import android.app.StatusBarManager
 import android.content.BroadcastReceiver
@@ -817,7 +1074,6 @@ import android.nfc.NfcAdapter
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.text.TextUtils
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
@@ -830,23 +1086,22 @@ import com.google.android.material.chip.ChipGroup
 import com.google.android.material.materialswitch.MaterialSwitch
 
 /**
- * 主控制介面：
+ * 主控制介面（v1.1.0 免無障礙・銀行 App 相容版）：
  * 1. 即時檢視與測試 NFC 一鍵開關。
- * 2. 檢查 WRITE_SECURE_SETTINGS 權限狀態，並提供一鍵複製 ADB 授權指令。
- * 3. 檢查無障礙服務狀態，提供開啟「應用程式資訊（允許受限制的設定）」與「無障礙設定」捷徑。
+ * 2. 檢查 WRITE_SECURE_SETTINGS 權限，並提供一鍵複製 ADB / Shizuku 授權指令。
+ * 3. 改用「使用量存取權（PACKAGE_USAGE_STATS）」偵測 Google 錢包，完全不需無障礙服務。
  * 4. 支援 Android 13–17「一鍵加入頂端快速設定方塊」。
- * 5. 自訂 Google 錢包自動開關 NFC 的細節與關閉延遲時間。
  */
-class MainActivity : AppCompatActivity() {{
+class MainActivity : AppCompatActivity() {
 
     private lateinit var tvNfcStatus: TextView
     private lateinit var btnToggleNfcTest: MaterialButton
     private lateinit var tvSecurePermBadge: TextView
     private lateinit var tvAdbCommand: TextView
     private lateinit var btnCopyAdb: MaterialButton
-    private lateinit var tvA11yBadge: TextView
+    private lateinit var tvUsagePermBadge: TextView
     private lateinit var btnOpenAppInfo: MaterialButton
-    private lateinit var btnOpenAccessibility: MaterialButton
+    private lateinit var btnOpenUsageAccess: MaterialButton
     private lateinit var btnAddTile: MaterialButton
     private lateinit var switchAutoWallet: MaterialSwitch
     private lateinit var switchForceOff: MaterialSwitch
@@ -855,172 +1110,180 @@ class MainActivity : AppCompatActivity() {{
 
     private var nfcReceiverRegistered = false
 
-    private val nfcStateReceiver = object : BroadcastReceiver() {{
-        override fun onReceive(context: Context?, intent: Intent?) {{
-            if (intent?.action == NfcAdapter.ACTION_ADAPTER_STATE_CHANGED) {{
+    private val nfcStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == NfcAdapter.ACTION_ADAPTER_STATE_CHANGED) {
                 refreshUiStatus()
-            }}
-        }}
-    }}
+            }
+        }
+    }
 
-    override fun onCreate(savedInstanceState: Bundle?) {{
+    override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContentView(R.layout.activity_main)
 
-        // 適配 Pixel 11 Pro 滿版邊到邊（Edge-to-Edge）顯示安全區域
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.mainRoot)) {{ view, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.mainRoot)) { view, insets ->
             val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             view.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom)
             insets
-        }}
+        }
 
         bindViews()
         setupListeners()
         loadPreferences()
-    }}
+    }
 
-    override fun onResume() {{
+    override fun onResume() {
         super.onResume()
         registerNfcReceiver()
+        // 每次回到 App 時自動同步啟動或停止背景錢包監測服務
+        WalletMonitorService.syncServiceState(this)
         refreshUiStatus()
-    }}
+    }
 
-    override fun onPause() {{
+    override fun onPause() {
         unregisterNfcReceiver()
         super.onPause()
-    }}
+    }
 
-    private fun bindViews() {{
+    private fun bindViews() {
         tvNfcStatus = findViewById(R.id.tvNfcStatus)
         btnToggleNfcTest = findViewById(R.id.btnToggleNfcTest)
         tvSecurePermBadge = findViewById(R.id.tvSecurePermBadge)
         tvAdbCommand = findViewById(R.id.tvAdbCommand)
         btnCopyAdb = findViewById(R.id.btnCopyAdb)
-        tvA11yBadge = findViewById(R.id.tvA11yBadge)
+        tvUsagePermBadge = findViewById(R.id.tvUsagePermBadge)
         btnOpenAppInfo = findViewById(R.id.btnOpenAppInfo)
-        btnOpenAccessibility = findViewById(R.id.btnOpenAccessibility)
+        btnOpenUsageAccess = findViewById(R.id.btnOpenUsageAccess)
         btnAddTile = findViewById(R.id.btnAddTile)
         switchAutoWallet = findViewById(R.id.switchAutoWallet)
         switchForceOff = findViewById(R.id.switchForceOff)
         switchScreenOff = findViewById(R.id.switchScreenOff)
         chipGroupDelay = findViewById(R.id.chipGroupDelay)
 
-        val adbCmd = "adb shell pm grant $packageName android.permission.WRITE_SECURE_SETTINGS"
+        val adbCmd = "pm grant $packageName android.permission.WRITE_SECURE_SETTINGS"
         tvAdbCommand.text = adbCmd
-    }}
+    }
 
-    private fun setupListeners() {{
-        // 測試一鍵切換 NFC
-        btnToggleNfcTest.setOnClickListener {{
-            if (!NfcController.hasSecureSettingsPermission(this)) {{
+    private fun setupListeners() {
+        btnToggleNfcTest.setOnClickListener {
+            if (!NfcController.hasSecureSettingsPermission(this)) {
                 Toast.makeText(
                     this,
-                    "請先透過 ADB 或 Shizuku 授予 WRITE_SECURE_SETTINGS 權限",
+                    "請先透過 Shizuku（aShell）或電腦 ADB 授予 NFC 切換權限",
                     Toast.LENGTH_LONG
                 ).show()
                 return@setOnClickListener
-            }}
+            }
             val ok = NfcController.toggleNfc(this)
-            if (!ok) {{
+            if (!ok) {
                 Toast.makeText(this, "切換失敗，請確認裝置支援 NFC 與權限狀態", Toast.LENGTH_SHORT).show()
-            }}
-        }}
+            }
+        }
 
-        // 複製 ADB 指令
-        btnCopyAdb.setOnClickListener {{
+        btnCopyAdb.setOnClickListener {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            val clip = ClipData.newPlainText("ADB Command", tvAdbCommand.text.toString())
+            val clip = ClipData.newPlainText("Shizuku Command", tvAdbCommand.text.toString())
             clipboard.setPrimaryClip(clip)
-            Toast.makeText(this, "已複製 ADB 授權指令", Toast.LENGTH_SHORT).show()
-        }}
+            Toast.makeText(this, "已複製授權指令（電腦 ADB 請於最前方加上 adb shell）", Toast.LENGTH_LONG).show()
+        }
 
-        // 開啟應用程式資訊（供 Android 13–17 點右上角「⋮ → 允許受限制的設定」）
-        btnOpenAppInfo.setOnClickListener {{
-            try {{
-                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {{
+        // 開啟應用程式資訊（供允許受限制的設定，或自由關閉靜默背景通知）
+        btnOpenAppInfo.setOnClickListener {
+            try {
+                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                     data = Uri.fromParts("package", packageName, null)
-                }}
+                }
                 startActivity(intent)
-            }} catch (e: Exception) {{
+            } catch (e: Exception) {
                 Toast.makeText(this, "無法開啟應用程式資訊", Toast.LENGTH_SHORT).show()
-            }}
-        }}
+            }
+        }
 
-        // 前往無障礙設定啟用 Google 錢包偵測服務
-        btnOpenAccessibility.setOnClickListener {{
-            try {{
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            }} catch (e: Exception) {{
-                Toast.makeText(this, "無法開啟無障礙設定", Toast.LENGTH_SHORT).show()
-            }}
-        }}
+        // 前往系統「使用量存取權」設定頁
+        btnOpenUsageAccess.setOnClickListener {
+            try {
+                val directIntent = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
+                    data = Uri.fromParts("package", packageName, null)
+                }
+                startActivity(directIntent)
+            } catch (_: Exception) {
+                try {
+                    startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                } catch (_: Exception) {
+                    Toast.makeText(this, "無法開啟使用量存取權設定", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
 
-        // 一鍵加入頂端快速設定方塊（Android 13+ 原生 API）
-        btnAddTile.setOnClickListener {{
+        btnAddTile.setOnClickListener {
             requestAddQuickTile()
-        }}
+        }
 
-        // 自動控制開關設定
-        switchAutoWallet.setOnCheckedChangeListener {{ _, isChecked ->
+        switchAutoWallet.setOnCheckedChangeListener { _, isChecked ->
             AppPrefs.setAutoWalletEnabled(this, isChecked)
             updateWalletSubOptionsState(isChecked)
-        }}
+            if (isChecked && !NfcController.hasUsageStatsPermission(this)) {
+                Toast.makeText(this, "請先開啟「使用量存取權」才能自動偵測 Google 錢包", Toast.LENGTH_LONG).show()
+            }
+            WalletMonitorService.syncServiceState(this)
+            refreshUiStatus()
+        }
 
-        switchForceOff.setOnCheckedChangeListener {{ _, isChecked ->
+        switchForceOff.setOnCheckedChangeListener { _, isChecked ->
             AppPrefs.setForceOffOnExit(this, isChecked)
-        }}
+        }
 
-        switchScreenOff.setOnCheckedChangeListener {{ _, isChecked ->
+        switchScreenOff.setOnCheckedChangeListener { _, isChecked ->
             AppPrefs.setOffOnScreenOff(this, isChecked)
-        }}
+        }
 
-        chipGroupDelay.setOnCheckedStateChangeListener {{ _, checkedIds ->
+        chipGroupDelay.setOnCheckedStateChangeListener { _, checkedIds ->
             val selectedId = checkedIds.firstOrNull() ?: return@setOnCheckedStateChangeListener
-            val delayMs = when (selectedId) {{
+            val delayMs = when (selectedId) {
                 R.id.chipDelay0 -> 0L
                 R.id.chipDelay1200 -> 1200L
                 R.id.chipDelay3000 -> 3000L
                 R.id.chipDelay5000 -> 5000L
                 else -> 1200L
-            }}
+            }
             AppPrefs.setExitDelayMs(this, delayMs)
-        }}
-    }}
+        }
+    }
 
-    private fun loadPreferences() {{
+    private fun loadPreferences() {
         val autoEnabled = AppPrefs.isAutoWalletEnabled(this)
         switchAutoWallet.isChecked = autoEnabled
         switchForceOff.isChecked = AppPrefs.isForceOffOnExit(this)
         switchScreenOff.isChecked = AppPrefs.isOffOnScreenOff(this)
         updateWalletSubOptionsState(autoEnabled)
 
-        val delayChipId = when (AppPrefs.getExitDelayMs(this)) {{
+        val delayChipId = when (AppPrefs.getExitDelayMs(this)) {
             0L -> R.id.chipDelay0
             3000L -> R.id.chipDelay3000
             5000L -> R.id.chipDelay5000
             else -> R.id.chipDelay1200
-        }}
+        }
         chipGroupDelay.check(delayChipId)
-    }}
+    }
 
-    private fun updateWalletSubOptionsState(enabled: Boolean) {{
+    private fun updateWalletSubOptionsState(enabled: Boolean) {
         switchForceOff.isEnabled = enabled
         switchScreenOff.isEnabled = enabled
-        for (i in 0 until chipGroupDelay.childCount) {{
+        for (i in 0 until chipGroupDelay.childCount) {
             chipGroupDelay.getChildAt(i).isEnabled = enabled
-        }}
-    }}
+        }
+    }
 
-    /** 刷新目前 NFC 狀態、WRITE_SECURE_SETTINGS 權限與無障礙服務啟用狀態 */
-    private fun refreshUiStatus() {{
+    private fun refreshUiStatus() {
         val supported = NfcController.isNfcSupported(this)
         val nfcOn = NfcController.isNfcEnabled(this)
-        tvNfcStatus.text = when {{
+        tvNfcStatus.text = when {
             !supported -> "此裝置不支援 NFC"
             nfcOn -> "目前 NFC 狀態：已開啟"
             else -> "目前 NFC 狀態：已關閉"
-        }}
+        }
         btnToggleNfcTest.isEnabled = supported
         btnToggleNfcTest.text = if (nfcOn) "一鍵關閉 NFC" else "一鍵開啟 NFC"
 
@@ -1033,105 +1296,79 @@ class MainActivity : AppCompatActivity() {{
             )
         )
 
-        val a11yEnabled = isAccessibilityServiceEnabled()
-        tvA11yBadge.text = if (a11yEnabled) "執行中 ✓" else "尚未啟用"
-        tvA11yBadge.setTextColor(
+        val hasUsagePerm = NfcController.hasUsageStatsPermission(this)
+        val autoEnabled = AppPrefs.isAutoWalletEnabled(this)
+        tvUsagePermBadge.text = when {
+            hasUsagePerm && WalletMonitorService.isRunning -> "偵測中 ✓"
+            hasUsagePerm && !autoEnabled -> "已授權（功能已暫停）"
+            hasUsagePerm -> "已授權 ✓"
+            else -> "尚未授權"
+        }
+        tvUsagePermBadge.setTextColor(
             ContextCompat.getColor(
                 this,
-                if (a11yEnabled) android.R.color.holo_green_dark else android.R.color.holo_orange_dark
+                if (hasUsagePerm) android.R.color.holo_green_dark else android.R.color.holo_orange_dark
             )
         )
 
         NfcController.requestTileRefresh(this)
-    }}
+    }
 
-    /** 檢查 WalletAccessibilityService 是否已在系統無障礙設定中啟用 */
-    private fun isAccessibilityServiceEnabled(): Boolean {{
-        val expectedComponent = ComponentName(this, WalletAccessibilityService::class.java)
-            .flattenToString()
-        val enabledServices = Settings.Secure.getString(
-            contentResolver,
-            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ) ?: return false
-
-        val splitter = TextUtils.SimpleStringSplitter(':')
-        splitter.setString(enabledServices)
-        while (splitter.hasNext()) {{
-            val component = splitter.next()
-            if (component.equals(expectedComponent, ignoreCase = true)) {{
-                return true
-            }}
-        }}
-        return false
-    }}
-
-    /** 透過 Android 13+ StatusBarManager 彈出系統視窗，一鍵加入快速設定方塊 */
-    private fun requestAddQuickTile() {{
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {{
+    private fun requestAddQuickTile() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val statusBarManager = getSystemService(StatusBarManager::class.java)
             statusBarManager.requestAddTileService(
                 ComponentName(this, NfcQuickTileService::class.java),
                 getString(R.string.tile_label),
                 Icon.createWithResource(this, R.drawable.ic_nfc_on),
                 ContextCompat.getMainExecutor(this)
-            ) {{ resultCode ->
-                val message = when (resultCode) {{
+            ) { resultCode ->
+                val message = when (resultCode) {
                     StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED ->
                         "已將「NFC 開關」加入頂端快速設定！"
                     StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED ->
                         "「NFC 開關」已經在您的快速設定面板中了"
                     else ->
                         "未加入方塊（您也可以下拉選單後按編輯圖示手動拖曳加入）"
-                }}
+                }
                 Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-            }}
-        }} else {{
+            }
+        } else {
             Toast.makeText(
                 this,
                 "請下拉頂端快速設定面板 → 點擊鉛筆編輯圖示 → 拖曳「NFC」方塊到上方",
                 Toast.LENGTH_LONG
             ).show()
-        }}
-    }}
+        }
+    }
 
-    private fun registerNfcReceiver() {{
+    private fun registerNfcReceiver() {
         if (nfcReceiverRegistered) return
         val filter = IntentFilter(NfcAdapter.ACTION_ADAPTER_STATE_CHANGED)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {{
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(nfcStateReceiver, filter, Context.RECEIVER_EXPORTED)
-        }} else {{
+        } else {
             @Suppress("UnspecifiedRegisterReceiverFlag")
             registerReceiver(nfcStateReceiver, filter)
-        }}
+        }
         nfcReceiverRegistered = true
-    }}
+    }
 
-    private fun unregisterNfcReceiver() {{
+    private fun unregisterNfcReceiver() {
         if (!nfcReceiverRegistered) return
-        try {{
+        try {
             unregisterReceiver(nfcStateReceiver)
-        }} catch (_: Exception) {{
-        }} finally {{
+        } catch (_: Exception) {
+        } finally {
             nfcReceiverRegistered = false
-        }}
-    }}
-}}
-"""
+        }
+    }
+}
+""")
 
     # --------------------------------------------------------------------------
-    # 4. XML 資源檔（UI 版面、字串、主題、無障礙設定與向量圖示）
+    # 4. XML 資源檔（UI 版面、字串、主題與向量圖示）
     # --------------------------------------------------------------------------
-    files["app/src/main/res/xml/wallet_accessibility_config.xml"] = """\
-<?xml version="1.0" encoding="utf-8"?>
-<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityEventTypes="typeWindowStateChanged"
-    android:accessibilityFeedbackType="feedbackGeneric"
-    android:accessibilityFlags="flagDefault"
-    android:canRetrieveWindowContent="false"
-    android:description="@string/accessibility_service_description"
-    android:notificationTimeout="100" />
-"""
-
     files["app/src/main/res/values/strings.xml"] = """\
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
@@ -1143,8 +1380,10 @@ class MainActivity : AppCompatActivity() {{
     <string name="tile_state_turning_off">關閉中…</string>
     <string name="tile_state_need_setup">點此授權</string>
     <string name="tile_state_unavailable">不支援</string>
-    <string name="accessibility_service_label">Google 錢包自動開關 NFC</string>
-    <string name="accessibility_service_description">僅偵測您是否開啟或離開 Google 錢包頁面，以自動開啟與關閉 NFC。本服務不會讀取任何螢幕文字、卡片號碼或隱私資料。</string>
+    <string name="monitor_channel_name">Google 錢包背景偵測（可關閉通知）</string>
+    <string name="monitor_channel_desc">維持 Google 錢包自動開關 NFC 運作，關閉此通知不會影響自動開關功能。</string>
+    <string name="monitor_notif_title">Google 錢包 NFC 自動控制運作中</string>
+    <string name="monitor_notif_text">長按可關閉此通知，不會影響自動開關 NFC</string>
 </resources>
 """
 
@@ -1158,7 +1397,6 @@ class MainActivity : AppCompatActivity() {{
 </resources>
 """
 
-    # NFC 開啟圖示（原生 Material 風格）
     files["app/src/main/res/drawable/ic_nfc_on.xml"] = """\
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -1172,7 +1410,6 @@ class MainActivity : AppCompatActivity() {{
 </vector>
 """
 
-    # NFC 關閉圖示（帶斜線，直覺辨識已關閉狀態）
     files["app/src/main/res/drawable/ic_nfc_off.xml"] = """\
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -1255,7 +1492,7 @@ class MainActivity : AppCompatActivity() {{
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:layout_marginBottom="20dp"
-            android:text="專為 Pixel 11 Pro 設計：一鍵快捷開關 &amp; Google 錢包自動控制"
+            android:text="v1.1.0 免無障礙版（相容銀行 App）：一鍵快捷開關 &amp; 錢包自動控制"
             android:textAppearance="?attr/textAppearanceBodyMedium"
             android:textColor="?attr/colorOnSurfaceVariant" />
 
@@ -1347,7 +1584,7 @@ class MainActivity : AppCompatActivity() {{
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:text="Android 基於安全性不允許一般 App 直接切換 NFC。請透過電腦 USB ADB（或手機端 Shizuku + aShell）執行下方指令一次即可，重新開機也不會失效："
+                    android:text="請透過手機端 Shizuku + aShell 執行下方指令一次即可（用電腦請在前面加上 adb shell）。設定完成後可安全關閉開發人員選項，避免銀行 App 警告："
                     android:textAppearance="?attr/textAppearanceBodySmall"
                     android:textColor="?attr/colorOnSurfaceVariant" />
 
@@ -1369,11 +1606,11 @@ class MainActivity : AppCompatActivity() {{
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
-                    android:text="複製 ADB 授權指令" />
+                    android:text="複製授權指令" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- 卡片 3：步驟二 — 無障礙服務（Google 錢包自動開關） -->
+        <!-- 卡片 3：步驟二 — 使用量存取權（免無障礙，不影響銀行 App） -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -1396,12 +1633,12 @@ class MainActivity : AppCompatActivity() {{
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="步驟 2：Google 錢包偵測服務"
+                        android:text="步驟 2：使用量存取權（免無障礙）"
                         android:textAppearance="?attr/textAppearanceTitleMedium"
                         android:textStyle="bold" />
 
                     <TextView
-                        android:id="@+id/tvA11yBadge"
+                        android:id="@+id/tvUsagePermBadge"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="檢查中"
@@ -1412,7 +1649,7 @@ class MainActivity : AppCompatActivity() {{
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:text="手動安裝 APK 時，Android 17 預設會鎖定無障礙權限。若無法開啟，請先點「應用程式資訊」→ 右上角「⋮」→「允許受限制的設定」，再前往啟用無障礙服務。"
+                    android:text="本版完全移除無障礙服務，改用「使用量存取權」偵測 Google 錢包，銀行 App 皆可正常登入！若設定頁開關反灰，請先點「應用程式資訊」→ 右上角「⋮」→「允許受限制的設定」。"
                     android:textAppearance="?attr/textAppearanceBodySmall"
                     android:textColor="?attr/colorOnSurfaceVariant" />
 
@@ -1432,11 +1669,11 @@ class MainActivity : AppCompatActivity() {{
                         android:text="應用程式資訊" />
 
                     <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnOpenAccessibility"
+                        android:id="@+id/btnOpenUsageAccess"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="前往無障礙設定" />
+                        android:text="前往使用量存取權" />
                 </LinearLayout>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
@@ -1533,7 +1770,7 @@ class MainActivity : AppCompatActivity() {{
 """
 
     # --------------------------------------------------------------------------
-    # 5. GitHub Actions 免安裝自動雲端編譯 APK 工作流程
+    # 5. GitHub Actions 自動編譯工作流程
     # --------------------------------------------------------------------------
     files[".github/workflows/build-apk.yml"] = """\
 name: Build Pixel NFC Helper APK
@@ -1574,38 +1811,26 @@ jobs:
     # --------------------------------------------------------------------------
     # 6. 專案 README 完整教學文件
     # --------------------------------------------------------------------------
-    files["README.md"] = f"""\
-# Pixel NFC 助手（專為 Google Pixel 11 Pro / Android 17 設計）
+    files["README.md"] = with_pkg("""\
+# Pixel NFC 助手 v1.1.0（免無障礙・銀行 App 相容版）
 
 ## 核心功能
 1. **頂端下拉一鍵 NFC 開關方塊**：點擊一下直接開啟/關閉 NFC，**絕不跳轉至系統 NFC 設定頁面**。
-2. **Google 錢包自動開關 NFC**：開啟 Google 錢包（`com.google.android.apps.walletnfcrel`）自動開 NFC；退出頁面或鎖定螢幕自動關 NFC，並智慧忽略指紋驗證與系統浮層。
+2. **Google 錢包自動開關 NFC（免無障礙）**：改用 Android 原生「使用量存取權（UsageStatsManager）」，徹底避開銀行 App 因無障礙服務拒絕登入的問題。
 
-## 如何產生 APK 檔案？
-### 方法 A（最簡單，免裝 Android Studio — 使用 GitHub Actions 雲端編譯）
-1. 在 GitHub 建立一個免費新儲存庫（可設為 Private）。
-2. 將本資料夾所有檔案上傳（push）至該儲存庫。
-3. 點擊上方 **Actions** 分頁，等待約 1–2 分鐘即可直接下載編譯好的 `PixelNfcHelper-APK`（內含 `app-debug.apk`）。
+## 安裝至 Pixel 後的 2 個一次性設定（免 Root）
+### 1. 授予直接開關 NFC 權限（重開機不失效）
+透過手機 **Shizuku + aShell**（或電腦 `adb shell`）執行：
+```bash
+pm grant __PACKAGE_NAME__ android.permission.WRITE_SECURE_SETTINGS
+```
+*(選用：您也可以順便用 aShell 執行 `appops set __PACKAGE_NAME__ GET_USAGE_STATS allow` 直接開啟使用量存取權！)*
 
-### 方法 B（本機 Android Studio 編譯）
-1. 開啟 Android Studio → **Open** 選擇本 `PixelNfcHelper` 資料夾。
-2. 等待 Gradle Sync 完成。
-3. 點擊上方選單 **Build → Build Bundle(s) / APK(s) → Build APK(s)**。
-4. 產出的 APK 位於 `app/build/outputs/apk/debug/app-debug.apk`。
-
-## 安裝至 Pixel 11 Pro 後的 2 個一次性設定（免 Root）
-### 1. 授予直接開關 NFC 權限（重開機後依然有效）
-- 開啟 Pixel 的「開發人員選項 → USB 偵錯」，接上電腦後執行：
-  ```bash
-  adb shell pm grant {PACKAGE_NAME} android.permission.WRITE_SECURE_SETTINGS
-  ```
-- 若不想接電腦，也可以用手機端的 **Shizuku + aShell（無線偵錯）** 執行同一條 `pm grant` 指令。
-
-### 2. 啟用 Google 錢包偵測無障礙服務
-1. 打開「Pixel NFC 助手」App → 點擊 **「應用程式資訊」** → 點右上角 **「⋮」→「允許受限制的設定」**（Android 13–17 保護機制）。
-2. 回到 App 點擊 **「前往無障礙設定」** → 開啟 **「Google 錢包自動開關 NFC」**。
-3. 點擊 **「加入頂端方塊」**，即可一鍵將 NFC 方塊加到頂端下拉設定面板！
-"""
+### 2. 開啟「使用量存取權」
+1. 打開「Pixel NFC 助手」App → 點擊 **「前往使用量存取權」** → 開啟 **`Pixel NFC 助手`**。
+2. 若開關反灰無法點擊，請先點 App 內的 **「應用程式資訊」** → 右上角 **「⋮」→「允許受限制的設定」**，再回去開啟即可。
+3. 最後建議把「開發人員選項」關閉，確保所有銀行 App 順暢登入！
+""")
 
     return files
 
@@ -1623,7 +1848,7 @@ def generate_project(output_dir: Path) -> None:
         except OSError as exc:
             raise RuntimeError(f"寫入檔案失敗：{target_path} -> {exc}") from exc
 
-    print(f"[完成] 已成功建立 Pixel 11 Pro NFC 助手專案於：{output_dir.resolve()}")
+    print(f"[完成] 已成功建立 Pixel NFC 助手 v1.1.0（免無障礙版）專案於：{output_dir.resolve()}")
     print(f"[檔案數] 共產生 {len(files)} 個專案檔案。")
 
 
@@ -1632,14 +1857,8 @@ def try_build_apk(project_dir: Path) -> None:
     gradle_cmd = shutil.which("gradle")
     android_home = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
 
-    if not gradle_cmd:
-        print("\n[提示] 系統尚未安裝全域 gradle 指令，略過本機自動編譯。")
-        print("請使用 Android Studio 開啟專案，或上傳至 GitHub 透過 Actions 雲端編譯 APK。")
-        return
-
-    if not android_home:
-        print("\n[提示] 尚未設定 ANDROID_HOME / ANDROID_SDK_ROOT 環境變數，略過本機自動編譯。")
-        print("請使用 Android Studio 開啟專案，或上傳至 GitHub 透過 Actions 雲端編譯 APK。")
+    if not gradle_cmd or not android_home:
+        print("\n[提示] 未偵測到本機 Gradle 或 Android SDK，請使用 Android Studio 或 GitHub Actions 編譯 APK。")
         return
 
     print("\n[建置中] 偵測到本機 Gradle 與 Android SDK，開始編譯 APK...")
@@ -1660,7 +1879,7 @@ def try_build_apk(project_dir: Path) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="產生專為 Google Pixel 11 Pro (Android 17) 設計的 NFC 一鍵開關與 Google 錢包自動化 Android 專案。"
+        description="產生 Pixel NFC 助手 v1.1.0（免無障礙・銀行 App 相容版）Android 專案。"
     )
     parser.add_argument(
         "--out",
@@ -1680,11 +1899,6 @@ def main() -> int:
         generate_project(output_dir)
         if args.build:
             try_build_apk(output_dir)
-        else:
-            print("\n下一步建議：")
-            print(f"  1. 若電腦沒有 Android Studio：將 {output_dir} 資料夾推上 GitHub，直接從 Actions 下載 APK。")
-            print(f"  2. 若已安裝 Android Studio：開啟 {output_dir} 後點選 Build -> Build APK(s)。")
-            print("  3. 安裝後請依 App 內畫面完成一次性 ADB 授權與無障礙服務啟用。")
         return 0
     except Exception as exc:
         print(f"[發生錯誤] {exc}", file=sys.stderr)
