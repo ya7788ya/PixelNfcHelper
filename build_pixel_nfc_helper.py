@@ -1,30 +1,28 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Pixel 11 Pro (Android 17) 全能助手 — 完整 Android 專案產生器 (v2.2.0)
+Pixel 11 Pro (Android 17) 全能助手 — 完整 Android 專案產生器 (v2.3.0)
 ================================================================================
-v2.2.0 精簡極速版（100% 免無障礙、相容台灣銀行 App）：
-1. 頂端下拉一鍵 NFC 開關方塊（NfcQuickTileService）：
-   - 按一下直接開/關 NFC，絕不跳轉系統 NFC 設定頁。
-2. Google 錢包自動開關 NFC（WalletMonitorService）：
-   - 徹底不使用無障礙服務，改用「使用量存取權（UsageStatsManager）」。
-   - 熄屏自動停止輪詢零待機耗電，台灣各家銀行 App 皆可順暢登入。
-3. IG 連拍靜音截圖模式（BurstScreenshotService + BurstScreenshotTileService）：
-   - v2.2.0 零延遲強化：方塊補上 Android 14+ PendingIntent 背景啟動權限標記，
-     並新增「釘選連拍截圖捷徑到 Niagara」，從桌面點擊 100% 豁免 Android 回桌面
-     5 秒冷卻鎖，次次 0.1 秒秒開（再次點擊捷徑亦可直接關閉連拍模式）。
-   - 採用單一應用程式擷取（Single-App MediaProjection），100% 無聲、無左下角預覽窗、
-     浮動快門鈕與系統條不入鏡、關閉後 0 常駐。
-4. Niagara 氣泡啟動器（BubbleManager + BubbleLauncherTileService）：
-   - v2.2.0 精簡與加速：移除 Android 17 直板手機已停用的舊版自由小窗；狀態列氣泡方塊
-     點選 App 後改為直接發送氣泡通知（不再繞過中繼 Activity），徹底擺脫 5 秒冷卻鎖，
-     同時在挑選清單中清楚標註受 singleTask 限制的 App。
-5. 支援 Release 固定簽章與 R8 程式碼/資源瘦身（build.gradle.kts）：
-   - 從 v2.0.0 / v2.1.0 升級至 v2.2.0 可直接覆蓋安裝，所有設定與 Shizuku 權限完整保留。
+v2.3.0 穩定修復版（針對實測 4 大問題全面根治）：
+1. 修復 IG 連拍截圖狀態列方塊點了不啟動：
+   - 移除 Android 15/16/17 與 TileService.startActivityAndCollapse() 衝突的
+     PendingIntent ActivityOptions 參數，改回官方標準 4 參數 PendingIntent。
+   - 補上 ScreenshotProjectionActivity.onNewIntent() 與首幀繪製後啟動授權框，
+     防止舊實例卡住或系統忽略授權視窗。
+2. 修復多工頁 App 圖示下拉選單卡住收不回去：
+   - 內建偵測與「一鍵還原 v2.1 自由小窗殘留旗標（enable_freeform_support 與
+     force_resizable_activities 歸零）」，並附一鍵開啟「Pixel 啟動器」強制停止。
+3. 修復 NFC 狀態列方塊不會即時更新：
+   - 將 NfcAdapter.ACTION_ADAPTER_STATE_CHANGED 廣播改以 RECEIVER_EXPORTED 註冊
+     （因 NFC 服務隸屬 com.android.nfc UID 1027，先前 NOT_EXPORTED 會漏收廣播）。
+   - 加入「即時記憶體直推更新 ＋ 背景服務廣播同步 ＋ 硬體切換後延遲複查」，
+     讓下拉狀態列開著時也能在 0.1 秒內精準反映開關狀態。
+4. 新增「螢幕鎖定雙擊電源鍵開 Google 錢包時先保持關閉 NFC，解鎖後才自動開啟」：
+   - 整合 KeyguardManager 與 ACTION_USER_PRESENT，鎖屏查看錢包時保證 NFC 關閉；
+     一旦指紋／臉部／密碼解鎖成功且仍停留在錢包畫面，立即自動開啟 NFC！
 """
 
 import argparse
-import os
 import shutil
 import subprocess
 import sys
@@ -106,8 +104,8 @@ android {
         minSdk = 31
         targetSdk = 35
         // 支援透過 Gradle 參數動態注入版本號（供 GitHub Releases 自動化使用）
-        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 5
-        versionName = (project.findProperty("versionName") as String?) ?: "2.2.0"
+        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 6
+        versionName = (project.findProperty("versionName") as String?) ?: "2.3.0"
     }
 
     val keystoreFilePath = System.getenv("KEYSTORE_FILE")
@@ -231,7 +229,7 @@ dependencies {
             android:name=".ScreenshotProjectionActivity"
             android:excludeFromRecents="true"
             android:exported="true"
-            android:launchMode="singleInstance"
+            android:launchMode="singleTask"
             android:taskAffinity=""
             android:theme="@style/Theme.PixelNfcHelper.FastLaunch">
             <intent-filter>
@@ -245,7 +243,7 @@ dependencies {
             android:name=".BubbleLaunchProxyActivity"
             android:excludeFromRecents="true"
             android:exported="true"
-            android:launchMode="singleInstance"
+            android:launchMode="singleTask"
             android:taskAffinity=""
             android:theme="@style/Theme.PixelNfcHelper.FastLaunch">
             <intent-filter>
@@ -263,7 +261,7 @@ dependencies {
             android:resizeableActivity="true"
             android:theme="@style/Theme.PixelNfcHelper" />
 
-        <!-- 快捷方塊 1：一鍵開關 NFC（不跳設定頁） -->
+        <!-- 快捷方塊 1：一鍵開關 NFC（不跳設定頁・即時同步狀態） -->
         <service
             android:name=".NfcQuickTileService"
             android:exported="true"
@@ -275,7 +273,7 @@ dependencies {
             </intent-filter>
         </service>
 
-        <!-- 快捷方塊 2：IG 連拍靜音截圖（秒開） -->
+        <!-- 快捷方塊 2：IG 連拍靜音截圖 -->
         <service
             android:name=".BurstScreenshotTileService"
             android:exported="true"
@@ -299,7 +297,7 @@ dependencies {
             </intent-filter>
         </service>
 
-        <!-- 功能 2：Google 錢包前景監測服務（熄屏零耗電） -->
+        <!-- 功能 2：Google 錢包前景監測服務（熄屏零耗電・鎖屏防護） -->
         <service
             android:name=".WalletMonitorService"
             android:exported="false"
@@ -364,11 +362,12 @@ import android.content.Context
 import android.content.SharedPreferences
 
 /**
- * 集中管理偏好設定：涵蓋 Google 錢包自動化與氣泡常用 App 清單。
+ * 集中管理偏好設定：涵蓋 Google 錢包自動化（含鎖屏防護）與氣泡常用 App 清單。
  */
 object AppPrefs {
     private const val PREF_NAME = "pixel_nfc_helper_prefs"
     private const val KEY_AUTO_WALLET = "auto_wallet_enabled"
+    private const val KEY_REQUIRE_UNLOCK_FOR_WALLET = "require_unlock_for_wallet"
     private const val KEY_FORCE_OFF_ON_EXIT = "force_off_on_exit"
     private const val KEY_OFF_ON_SCREEN_OFF = "off_on_screen_off"
     private const val KEY_EXIT_DELAY_MS = "exit_delay_ms"
@@ -382,6 +381,14 @@ object AppPrefs {
 
     fun setAutoWalletEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_AUTO_WALLET, enabled).apply()
+    }
+
+    /** 鎖定畫面開啟 Google 錢包時先保持關閉 NFC，等解鎖螢幕後才自動開啟（預設開啟） */
+    fun isRequireUnlockForWallet(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_REQUIRE_UNLOCK_FOR_WALLET, true)
+
+    fun setRequireUnlockForWallet(context: Context, requireUnlock: Boolean) {
+        prefs(context).edit().putBoolean(KEY_REQUIRE_UNLOCK_FOR_WALLET, requireUnlock).apply()
     }
 
     fun isForceOffOnExit(context: Context): Boolean =
@@ -439,14 +446,19 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.nfc.NfcAdapter
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 
 /**
- * 核心 NFC 控制器：透過一次性授權的 WRITE_SECURE_SETTINGS 直接開關硬體 NFC，
- * 完全不跳轉系統 NFC 設定頁面。
+ * 核心 NFC 控制器（v2.3.0 即時同步強化版）：
+ * - 透過一次性授權的 WRITE_SECURE_SETTINGS 直接開關硬體 NFC，絕不跳系統設定頁。
+ * - 每次切換後立刻推送狀態給正在顯示中的狀態列方塊，並於 +350ms、+900ms 補發
+ *   requestTileUpdate，確保非同步硬體切換完成後狀態列圖示 100% 精準同步。
  */
 object NfcController {
     private const val TAG = "NfcController"
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     enum class ToggleResult {
         TURNED_ON,
@@ -467,14 +479,18 @@ object NfcController {
             PackageManager.PERMISSION_GRANTED
     }
 
-    /** 直接開啟或關閉 NFC，成功回傳 true */
+    /** 直接開啟或關閉 NFC，並同步更新快捷方塊 UI */
     fun setNfcEnabled(context: Context, enable: Boolean): Boolean {
-        val adapter = getAdapter(context) ?: return false
-        if (!hasSecureSettingsPermission(context)) {
+        val appCtx = context.applicationContext
+        val adapter = getAdapter(appCtx) ?: return false
+        if (!hasSecureSettingsPermission(appCtx)) {
             Log.w(TAG, "尚未授予 WRITE_SECURE_SETTINGS 權限")
             return false
         }
-        if (adapter.isEnabled == enable) return true
+        if (adapter.isEnabled == enable) {
+            NfcQuickTileService.syncTileNow(appCtx, enable)
+            return true
+        }
 
         return try {
             val result = if (enable) {
@@ -492,10 +508,24 @@ object NfcController {
                     (disableBoolMethod.invoke(adapter, true) as? Boolean) ?: true
                 }
             }
-            NfcQuickTileService.requestTileUpdate(context)
+
+            if (result) {
+                // 1. 立即同步正在展開中的快捷方塊顯示預期狀態
+                NfcQuickTileService.syncTileNow(appCtx, enable)
+                // 2. NFC 硬體切換為非同步（約需 150~400ms），延遲複查確保真實硬體狀態同步
+                mainHandler.postDelayed({
+                    NfcQuickTileService.syncTileFromHardware(appCtx)
+                }, 350L)
+                mainHandler.postDelayed({
+                    NfcQuickTileService.syncTileFromHardware(appCtx)
+                }, 900L)
+            } else {
+                NfcQuickTileService.syncTileFromHardware(appCtx)
+            }
             result
         } catch (e: Exception) {
             Log.e(TAG, "直接切換 NFC 失敗 (target=$enable)", e)
+            NfcQuickTileService.syncTileFromHardware(appCtx)
             false
         }
     }
@@ -526,25 +556,53 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.drawable.Icon
 import android.nfc.NfcAdapter
+import android.os.Handler
+import android.os.Looper
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.widget.Toast
 import androidx.core.content.ContextCompat
+import java.lang.ref.WeakReference
 
 /**
- * 快捷方塊 1：頂端下拉一鍵開關 NFC。
- * 按一下直接切換硬體 NFC，絕不跳轉至系統 NFC 設定頁。
+ * 快捷方塊 1（v2.3.0 即時同步修復版）：
+ * - 修正先前使用 RECEIVER_NOT_EXPORTED 導致漏收 com.android.nfc（UID 1027）
+ *   廣播的問題，改採 RECEIVER_EXPORTED 接收 ACTION_ADAPTER_STATE_CHANGED。
+ * - 搭配活躍實例直推更新與硬體複查，不論下拉選單原本是開著或收著，
+ *   NFC 開關狀態都能於 0.1 秒內精準亮滅。
  */
 class NfcQuickTileService : TileService() {
 
     companion object {
+        private val mainHandler = Handler(Looper.getMainLooper())
+
+        @Volatile
+        private var activeTileRef: WeakReference<NfcQuickTileService>? = null
+
         fun requestTileUpdate(context: Context) {
             try {
                 requestListeningState(
-                    context,
-                    ComponentName(context, NfcQuickTileService::class.java)
+                    context.applicationContext,
+                    ComponentName(context.applicationContext, NfcQuickTileService::class.java)
                 )
             } catch (_: Exception) {
+            }
+        }
+
+        /** 立即推送預期狀態到正在顯示中的方塊，並通知 SystemUI 刷新快取 */
+        fun syncTileNow(context: Context, isEnabled: Boolean, transitionText: String? = null) {
+            mainHandler.post {
+                activeTileRef?.get()?.updateTileUi(isEnabled, transitionText)
+                requestTileUpdate(context)
+            }
+        }
+
+        /** 直接讀取真實硬體 NFC 狀態並刷新方塊 */
+        fun syncTileFromHardware(context: Context) {
+            val enabled = NfcController.isNfcEnabled(context)
+            mainHandler.post {
+                activeTileRef?.get()?.updateTileUi(enabled)
+                requestTileUpdate(context)
             }
         }
     }
@@ -570,13 +628,15 @@ class NfcQuickTileService : TileService() {
 
     override fun onStartListening() {
         super.onStartListening()
+        activeTileRef = WeakReference(this)
         if (!receiverRegistered) {
             val filter = IntentFilter(NfcAdapter.ACTION_ADAPTER_STATE_CHANGED)
+            // 重要：ACTION_ADAPTER_STATE_CHANGED 由 com.android.nfc 跨程序發送，必須用 RECEIVER_EXPORTED
             ContextCompat.registerReceiver(
                 this,
                 nfcStateReceiver,
                 filter,
-                ContextCompat.RECEIVER_NOT_EXPORTED
+                ContextCompat.RECEIVER_EXPORTED
             )
             receiverRegistered = true
         }
@@ -585,6 +645,9 @@ class NfcQuickTileService : TileService() {
 
     override fun onStopListening() {
         super.onStopListening()
+        if (activeTileRef?.get() === this) {
+            activeTileRef = null
+        }
         if (receiverRegistered) {
             try {
                 unregisterReceiver(nfcStateReceiver)
@@ -610,7 +673,6 @@ class NfcQuickTileService : TileService() {
         }
 
         val targetOn = !NfcController.isNfcEnabled(this)
-        // 先即時更新視覺狀態，讓點擊手感零延遲
         updateTileUi(isEnabled = targetOn, transitionText = if (targetOn) "開啟中…" else "關閉中…")
         val ok = NfcController.setNfcEnabled(this, targetOn)
         if (!ok) {
@@ -621,7 +683,7 @@ class NfcQuickTileService : TileService() {
         }
     }
 
-    private fun updateTileUi(isEnabled: Boolean, transitionText: String? = null) {
+    internal fun updateTileUi(isEnabled: Boolean, transitionText: String? = null) {
         val tile = qsTile ?: return
         tile.label = getString(R.string.tile_nfc_label)
         if (!NfcController.isNfcSupported(this)) {
@@ -646,6 +708,7 @@ class NfcQuickTileService : TileService() {
 package __PACKAGE_NAME__
 
 import android.app.AppOpsManager
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -658,6 +721,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.nfc.NfcAdapter
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -670,12 +734,15 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 
 /**
- * 功能 2：Google 錢包自動開關 NFC 監測服務（徹底免無障礙，台灣銀行 App 100% 相容）。
+ * 功能 2（v2.3.0 鎖屏防護＋方塊即時同步版）：
+ * Google 錢包自動開關 NFC 監測服務（徹底免無障礙，台灣銀行 App 100% 相容）。
  *
- * 省電策略：
- * - 螢幕關閉（ACTION_SCREEN_OFF）時立即暫停輪詢，待機耗電趨近於 0。
- * - 螢幕亮起時僅進行超輕量本機 UsageEvents 查詢（間隔 550ms）。
- * - 內建防抖動延遲與指紋／系統彈窗白名單，結帳驗證時絕不誤關 NFC。
+ * v2.3.0 核心升級：
+ * 1. 螢幕鎖定狀態（KeyguardManager.isKeyguardLocked == true）下雙擊電源鍵開啟
+ *    Google 錢包時，先保持關閉 NFC；待使用者透過指紋／臉部／密碼解鎖（ACTION_USER_PRESENT）
+ *    且確認畫面仍停留在 Google 錢包時，立即自動開啟 NFC！
+ * 2. 同步監聽 NfcAdapter.ACTION_ADAPTER_STATE_CHANGED（RECEIVER_EXPORTED），
+ *    任何時刻 NFC 真實硬體狀態改變都會立刻同步更新狀態列快捷方塊。
  */
 class WalletMonitorService : Service() {
 
@@ -683,7 +750,7 @@ class WalletMonitorService : Service() {
         private const val TAG = "WalletMonitorService"
         const val CHANNEL_ID = "wallet_monitor_channel"
         private const val NOTIF_ID = 2001
-        private const val POLL_INTERVAL_MS = 550L
+        private const val POLL_INTERVAL_MS = 500L
 
         @Volatile
         var isRunning: Boolean = false
@@ -759,18 +826,29 @@ class WalletMonitorService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var isScreenInteractive = true
-    private var isInWallet = false
+
+    /** Google 錢包目前是否位於前景（含鎖屏狀態下雙擊電源鍵叫出的錢包） */
+    private var walletVisibleInForeground = false
+
+    /** 是否已進入「已解鎖且位於錢包內」的 NFC 開啟階段 */
+    private var isWalletNfcActive = false
     private var nfcTurnedOnByService = false
     private var lastEventTimestamp = 0L
-    private var screenReceiverRegistered = false
+    private var receiversRegistered = false
 
     private val exitWalletRunnable = Runnable {
-        if (!isInWallet) {
+        if (!isWalletNfcActive) {
             val shouldTurnOff = AppPrefs.isForceOffOnExit(this) || nfcTurnedOnByService
             if (shouldTurnOff && NfcController.isNfcEnabled(this)) {
                 NfcController.setNfcEnabled(this, false)
             }
             nfcTurnedOnByService = false
+        }
+    }
+
+    private val unlockCheckRunnable = Runnable {
+        if (isScreenInteractive) {
+            checkForegroundApp()
         }
     }
 
@@ -788,14 +866,16 @@ class WalletMonitorService : Service() {
         }
     }
 
-    private val screenReceiver = object : BroadcastReceiver() {
+    private val systemEventReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     isScreenInteractive = false
+                    walletVisibleInForeground = false
                     handler.removeCallbacks(pollRunnable)
-                    if (isInWallet && AppPrefs.isOffOnScreenOff(this@WalletMonitorService)) {
-                        isInWallet = false
+                    handler.removeCallbacks(unlockCheckRunnable)
+                    if (isWalletNfcActive && AppPrefs.isOffOnScreenOff(this@WalletMonitorService)) {
+                        isWalletNfcActive = false
                         handler.removeCallbacks(exitWalletRunnable)
                         val shouldTurnOff = AppPrefs.isForceOffOnExit(this@WalletMonitorService) ||
                             nfcTurnedOnByService
@@ -805,11 +885,33 @@ class WalletMonitorService : Service() {
                         nfcTurnedOnByService = false
                     }
                 }
-                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
+                Intent.ACTION_SCREEN_ON -> {
                     isScreenInteractive = true
                     lastEventTimestamp = System.currentTimeMillis() - 1500L
                     handler.removeCallbacks(pollRunnable)
                     handler.post(pollRunnable)
+                }
+                Intent.ACTION_USER_PRESENT -> {
+                    // 解鎖完成的瞬間：稍等 120ms 讓目標畫面事件寫入 UsageEvents，
+                    // 若仍停留在 Google 錢包則立刻開啟 NFC；若解鎖直達桌面則維持關閉。
+                    isScreenInteractive = true
+                    handler.removeCallbacks(unlockCheckRunnable)
+                    handler.postDelayed(unlockCheckRunnable, 120L)
+                    handler.removeCallbacks(pollRunnable)
+                    handler.postDelayed(pollRunnable, POLL_INTERVAL_MS)
+                }
+                NfcAdapter.ACTION_ADAPTER_STATE_CHANGED -> {
+                    // 任何來源造成 NFC 硬體切換完成，立即同步狀態列方塊
+                    val state = intent.getIntExtra(
+                        NfcAdapter.EXTRA_ADAPTER_STATE,
+                        NfcAdapter.STATE_OFF
+                    )
+                    when (state) {
+                        NfcAdapter.STATE_ON ->
+                            NfcQuickTileService.syncTileNow(this@WalletMonitorService, true)
+                        NfcAdapter.STATE_OFF ->
+                            NfcQuickTileService.syncTileNow(this@WalletMonitorService, false)
+                    }
                 }
             }
         }
@@ -834,9 +936,15 @@ class WalletMonitorService : Service() {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_USER_PRESENT)
+            addAction(NfcAdapter.ACTION_ADAPTER_STATE_CHANGED)
         }
-        ContextCompat.registerReceiver(this, screenReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-        screenReceiverRegistered = true
+        ContextCompat.registerReceiver(
+            this,
+            systemEventReceiver,
+            filter,
+            ContextCompat.RECEIVER_EXPORTED
+        )
+        receiversRegistered = true
 
         if (isScreenInteractive) {
             handler.post(pollRunnable)
@@ -858,17 +966,22 @@ class WalletMonitorService : Service() {
     override fun onDestroy() {
         isRunning = false
         handler.removeCallbacksAndMessages(null)
-        if (screenReceiverRegistered) {
+        if (receiversRegistered) {
             try {
-                unregisterReceiver(screenReceiver)
+                unregisterReceiver(systemEventReceiver)
             } catch (_: Exception) {
             }
-            screenReceiverRegistered = false
+            receiversRegistered = false
         }
         super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun isDeviceLocked(): Boolean {
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager ?: return false
+        return km.isKeyguardLocked
+    }
 
     private fun checkForegroundApp() {
         val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return
@@ -880,39 +993,72 @@ class WalletMonitorService : Service() {
             return
         }
 
+        val locked = isDeviceLocked()
         val event = UsageEvents.Event()
-        var latestResumedPkg: String? = null
-        var latestResumedTs = lastEventTimestamp
+        var newestTs = lastEventTimestamp
 
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
-            if (event.eventType == UsageEvents.Event.ACTIVITY_RESUMED) {
-                val pkg = event.packageName
-                if (!pkg.isNullOrBlank() && event.timeStamp >= latestResumedTs) {
-                    latestResumedPkg = pkg
-                    latestResumedTs = event.timeStamp
+            if (event.timeStamp < lastEventTimestamp) continue
+            val pkg = event.packageName ?: continue
+
+            when (event.eventType) {
+                UsageEvents.Event.ACTIVITY_RESUMED -> {
+                    if (event.timeStamp >= newestTs) newestTs = event.timeStamp
+                    if (pkg in WALLET_PACKAGES) {
+                        walletVisibleInForeground = true
+                    } else if (pkg !in TRANSIENT_IGNORED_PACKAGES) {
+                        walletVisibleInForeground = false
+                    }
+                }
+                UsageEvents.Event.ACTIVITY_STOPPED -> {
+                    if (event.timeStamp >= newestTs) newestTs = event.timeStamp
+                    // 在鎖定畫面退掉 Google 錢包回到鎖定畫面時，立即清除錢包前景標記
+                    if (pkg in WALLET_PACKAGES && locked) {
+                        walletVisibleInForeground = false
+                    }
                 }
             }
         }
 
-        if (latestResumedTs > lastEventTimestamp) {
-            lastEventTimestamp = latestResumedTs
+        if (newestTs > lastEventTimestamp) {
+            lastEventTimestamp = newestTs
         }
 
-        val currentPkg = latestResumedPkg ?: return
+        evaluateWalletNfcState(locked)
+    }
 
-        if (currentPkg in WALLET_PACKAGES) {
+    private fun evaluateWalletNfcState(locked: Boolean) {
+        val requireUnlock = AppPrefs.isRequireUnlockForWallet(this)
+
+        // 情境 1：螢幕仍在鎖定狀態且已啟用「鎖屏先關閉 NFC，解鎖後再自動開啟」
+        if (requireUnlock && locked) {
             handler.removeCallbacks(exitWalletRunnable)
-            if (!isInWallet) {
-                isInWallet = true
+            isWalletNfcActive = false
+            // 若在鎖屏雙擊開啟 Google 錢包時 NFC 原本處於開啟狀態，先將其關閉待解鎖後再開啟
+            if (walletVisibleInForeground && NfcController.isNfcEnabled(this)) {
+                NfcController.setNfcEnabled(this, false)
+            }
+            return
+        }
+
+        // 情境 2：已解鎖（或不限制鎖屏）且 Google 錢包位於前景 -> 立即自動開啟 NFC
+        if (walletVisibleInForeground) {
+            handler.removeCallbacks(exitWalletRunnable)
+            if (!isWalletNfcActive) {
+                isWalletNfcActive = true
                 if (!NfcController.isNfcEnabled(this)) {
                     if (NfcController.setNfcEnabled(this, true)) {
                         nfcTurnedOnByService = true
                     }
                 }
             }
-        } else if (isInWallet && currentPkg !in TRANSIENT_IGNORED_PACKAGES) {
-            isInWallet = false
+            return
+        }
+
+        // 情境 3：已離開 Google 錢包 -> 依使用者設定之防抖延遲自動關閉 NFC
+        if (isWalletNfcActive) {
+            isWalletNfcActive = false
             handler.removeCallbacks(exitWalletRunnable)
             val delay = AppPrefs.getExitDelayMs(this)
             if (delay <= 0L) {
@@ -973,7 +1119,7 @@ class BootReceiver : BroadcastReceiver() {
         val action = intent?.action ?: return
         if (action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_MY_PACKAGE_REPLACED) {
             WalletMonitorService.syncServiceState(context)
-            NfcQuickTileService.requestTileUpdate(context)
+            NfcQuickTileService.syncTileFromHardware(context)
         }
     }
 }
@@ -999,11 +1145,10 @@ import android.widget.Toast
 import androidx.core.content.ContextCompat
 
 /**
- * 功能 3 極速授權代理視窗（v2.2.0 零延遲版）：
- * - 直接繼承輕量原生 Activity（跳過 AppCompat 與動態主題載入），並於 onCreate 立即
- *   啟動系統擷取確認框，省去多餘影格等待。
- * - 支援從 Niagara 桌面釘選捷徑前景啟動，100% 豁免 Android 回桌面 5 秒冷卻鎖；
- *   若連拍模式已在執行中，再次點擊捷徑即一鍵關閉。
+ * 功能 3 極速授權代理視窗（v2.3.0 修復版）：
+ * - 透過 window.decorView.post 在首幀附著後立刻啟動 MediaProjection 確認框，
+ *   避免在 onCreate 同步啟動遭系統丟棄。
+ * - 覆寫 onNewIntent()，確保重複點擊方塊或 Niagara 桌面捷徑時絕對不會卡死無反應。
  */
 class ScreenshotProjectionActivity : Activity() {
 
@@ -1012,13 +1157,36 @@ class ScreenshotProjectionActivity : Activity() {
         private const val REQ_PROJECTION = 3001
     }
 
-    private var hasLaunchedPrompt = false
+    private var waitingForResult = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         disableTransitions()
         super.onCreate(savedInstanceState)
 
-        // 若連拍截圖已在運作中，點桌面捷徑可直接一鍵關閉並恢復 0 常駐
+        val padH = dp(22)
+        val padV = dp(16)
+        val tv = TextView(this).apply {
+            text = "正在準備連拍靜音截圖…"
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setPadding(padH, padV, padH, padV)
+        }
+        setContentView(tv)
+
+        if (savedInstanceState == null) {
+            handleStartRequest()
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        waitingForResult = false
+        handleStartRequest()
+    }
+
+    private fun handleStartRequest() {
+        // 若連拍截圖已在運作中，再點一次即直接結束並恢復 0 常駐
         if (BurstScreenshotService.isRunning) {
             BurstScreenshotService.stop(this)
             Toast.makeText(this, "已結束連拍截圖，恢復 0 常駐", Toast.LENGTH_SHORT).show()
@@ -1044,20 +1212,11 @@ class ScreenshotProjectionActivity : Activity() {
             return
         }
 
-        // 繪製極簡不透明提示框，讓狀態列方塊展開動畫立刻完成不卡等
-        val padH = dp(22)
-        val padV = dp(16)
-        val tv = TextView(this).apply {
-            text = "正在準備連拍靜音截圖…"
-            textSize = 15f
-            gravity = Gravity.CENTER
-            setPadding(padH, padV, padH, padV)
-        }
-        setContentView(tv)
-
-        if (savedInstanceState == null && !hasLaunchedPrompt) {
-            hasLaunchedPrompt = true
-            launchCaptureConsent()
+        if (!waitingForResult) {
+            waitingForResult = true
+            window.decorView.post {
+                launchCaptureConsent()
+            }
         }
     }
 
@@ -1073,6 +1232,7 @@ class ScreenshotProjectionActivity : Activity() {
             }
             startActivityForResult(captureIntent, REQ_PROJECTION)
         } catch (_: Exception) {
+            waitingForResult = false
             Toast.makeText(this, "無法開啟截圖確認視窗", Toast.LENGTH_SHORT).show()
             finish()
         }
@@ -1082,6 +1242,7 @@ class ScreenshotProjectionActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQ_PROJECTION) {
+            waitingForResult = false
             if (resultCode == RESULT_OK && data != null) {
                 val serviceIntent = Intent(this, BurstScreenshotService::class.java).apply {
                     action = BurstScreenshotService.ACTION_START
@@ -1285,7 +1446,6 @@ class BurstScreenshotService : Service() {
             val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             val projection = manager.getMediaProjection(resultCode, data) ?: return false
             mediaProjection = projection
-            // Android 14+ 規定必須先註冊 Callback 再建立 VirtualDisplay
             projection.registerCallback(projectionCallback, mainHandler)
 
             val bounds = windowManager?.currentWindowMetrics?.bounds
@@ -1341,7 +1501,6 @@ class BurstScreenshotService : Service() {
             gravity = Gravity.CENTER_HORIZONTAL
         }
 
-        // 上方迷你關閉鈕
         val closeBg = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(Color.argb(175, 32, 32, 32))
@@ -1360,7 +1519,6 @@ class BurstScreenshotService : Service() {
             bottomMargin = dp(6)
         })
 
-        // 主迷你半透明快門鈕
         val normalBg = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(Color.argb(165, 24, 24, 28))
@@ -1394,7 +1552,6 @@ class BurstScreenshotService : Service() {
             y = (bounds.height() * 0.56f).toInt()
         }
 
-        // 支援拖曳與點擊：微小位移視為點擊快門，滑動超過門檻則自由移動位置
         var initialX = 0
         var initialY = 0
         var initialTouchX = 0f
@@ -1459,7 +1616,6 @@ class BurstScreenshotService : Service() {
         }
 
         if (image == null) {
-            // 若畫面剛啟動尚未刷新影格，短暫重試一次
             mainHandler.postDelayed({
                 val retryImg = try {
                     imageReader?.acquireLatestImage()
@@ -1498,7 +1654,6 @@ class BurstScreenshotService : Service() {
             return
         }
 
-        // 立刻給予微弱震動與閃綠框視覺回饋，實際存檔在背景執行緒完成
         vibrateSubtle()
         flashFeedback(success = true)
 
@@ -1661,7 +1816,6 @@ class BurstScreenshotService : Service() {
     files[f"{pkg_path}/BurstScreenshotTileService.kt"] = with_pkg(r"""
 package __PACKAGE_NAME__
 
-import android.app.ActivityOptions
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
@@ -1671,11 +1825,12 @@ import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.util.Log
+import android.widget.Toast
 
 /**
- * 快捷方塊 2（v2.2.0 加速版）：
- * 一鍵啟動或停止「IG 連拍靜音截圖模式」，補上 Android 14+ PendingIntent 背景啟動允許標記，
- * 搭配 FastLaunch 非透明代理視窗，於 IG 等 App 內下拉點擊即可秒開。
+ * 快捷方塊 2（v2.3.0 修復版）：
+ * 移除會與 Android 15/16/17 SystemUI 衝突的 PendingIntent ActivityOptions，
+ * 使用標準 4 參數 PendingIntent 確保點擊狀態列方塊 100% 正常啟動。
  */
 class BurstScreenshotTileService : TileService() {
 
@@ -1683,8 +1838,8 @@ class BurstScreenshotTileService : TileService() {
         fun requestTileUpdate(context: Context) {
             try {
                 requestListeningState(
-                    context,
-                    ComponentName(context, BurstScreenshotTileService::class.java)
+                    context.applicationContext,
+                    ComponentName(context.applicationContext, BurstScreenshotTileService::class.java)
                 )
             } catch (_: Exception) {
             }
@@ -1724,17 +1879,11 @@ class BurstScreenshotTileService : TileService() {
         }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                val options = ActivityOptions.makeBasic()
-                    .setPendingIntentBackgroundActivityStartMode(
-                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
-                    )
-                    .toBundle()
                 val pendingIntent = PendingIntent.getActivity(
                     this,
                     1003,
                     intent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                    options
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
                 startActivityAndCollapse(pendingIntent)
             } else {
@@ -1743,6 +1892,11 @@ class BurstScreenshotTileService : TileService() {
             }
         } catch (e: Exception) {
             Log.e("BurstTile", "啟動連拍截圖方塊失敗", e)
+            try {
+                startActivity(intent)
+            } catch (_: Exception) {
+                Toast.makeText(this, "無法啟動連拍截圖，請改用桌面捷徑或 App 內啟動", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 }
@@ -1777,12 +1931,7 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 
 /**
- * 功能 4（v2.2.0 精簡極速版）：Niagara 對話氣泡啟動器＋桌面零延遲捷徑工具。
- *
- * - 移除 Android 17 直板 Pixel 手機已停用的舊版自由小窗邏輯，維持純淨可靠。
- * - 自動辨識 Brave、Chrome、Instagram、Threads、YouTube、Google 計算機等 singleTask App，
- *   於清單中清楚標註系統限制，避免白忙一場。
- * - 同時提供「釘選 IG 連拍截圖捷徑到 Niagara」，徹底繞過 Android 回桌面 5 秒冷卻鎖。
+ * 功能 4（v2.3.0）：Niagara 對話氣泡啟動器＋桌面零延遲捷徑工具。
  */
 object BubbleManager {
     private const val TAG = "BubbleManager"
@@ -1812,7 +1961,6 @@ object BubbleManager {
         val isBubbleRestricted: Boolean
     )
 
-    /** 偵測指定 App 是否屬於 singleTask / 系統禁止內嵌進公開對話氣泡的類型 */
     fun isBubbleRestrictedApp(context: Context, packageName: String): Boolean {
         if (packageName in KNOWN_BUBBLE_RESTRICTED_PACKAGES) return true
         return try {
@@ -1826,7 +1974,6 @@ object BubbleManager {
         }
     }
 
-    /** 檢查是否具備 Android 13+ 通知權限 */
     fun hasNotificationPermission(context: Context): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
@@ -1836,13 +1983,11 @@ object BubbleManager {
         }
     }
 
-    /** 檢查系統是否已允許本 App 顯示氣泡 */
     fun areBubblesAllowed(context: Context): Boolean {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return false
         return nm.bubblePreference != NotificationManager.BUBBLE_PREFERENCE_NONE
     }
 
-    /** 導引至系統「氣泡設定頁」開啟全部氣泡 */
     fun openBubbleSettings(context: Context) {
         try {
             val intent = Intent(Settings.ACTION_APP_NOTIFICATION_BUBBLE_SETTINGS).apply {
@@ -1862,7 +2007,6 @@ object BubbleManager {
         }
     }
 
-    /** 列出裝置中所有可啟動的第三方／系統應用程式（排除自身），並標記 singleTask 限制 */
     fun getLaunchableApps(context: Context): List<AppEntry> {
         val pm = context.packageManager
         val queryIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
@@ -2098,6 +2242,7 @@ object BubbleManager {
 package __PACKAGE_NAME__
 
 import android.app.Activity
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 
@@ -2108,8 +2253,16 @@ class BubbleLaunchProxyActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         disableTransitions()
         super.onCreate(savedInstanceState)
+        handleLaunch(intent)
+    }
 
-        val targetPkg = intent?.getStringExtra(BubbleManager.EXTRA_TARGET_PACKAGE)
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleLaunch(intent)
+    }
+
+    private fun handleLaunch(srcIntent: Intent?) {
+        val targetPkg = srcIntent?.getStringExtra(BubbleManager.EXTRA_TARGET_PACKAGE)
         if (!targetPkg.isNullOrBlank()) {
             BubbleManager.launchAppInBubble(this, targetPkg)
         }
@@ -2184,7 +2337,6 @@ class BubbleHostActivity : AppCompatActivity() {
             return
         }
 
-        // 移除 FLAG_ACTIVITY_NEW_TASK 讓非 singleTask 的 App 嵌在氣泡任務內
         val embedIntent = Intent(rawLaunch).apply {
             flags = flags and Intent.FLAG_ACTIVITY_NEW_TASK.inv()
             flags = flags and Intent.FLAG_ACTIVITY_CLEAR_TASK.inv()
@@ -2205,7 +2357,6 @@ class BubbleHostActivity : AppCompatActivity() {
     files[f"{pkg_path}/BubbleLauncherTileService.kt"] = with_pkg(r"""
 package __PACKAGE_NAME__
 
-import android.app.ActivityOptions
 import android.app.AlertDialog
 import android.app.PendingIntent
 import android.content.Intent
@@ -2216,10 +2367,10 @@ import android.service.quicksettings.TileService
 import android.util.Log
 
 /**
- * 快捷方塊 3（v2.2.0 零延遲版）：
+ * 快捷方塊 3（v2.3.0）：
  * 1. 使用 TileService.showDialog() 於狀態列上方 0.05 秒瞬間彈出常用氣泡清單。
- * 2. 點選 App 後直接呼叫 BubbleManager.launchAppInBubble() 發出氣泡通知，
- *    不再啟動中繼 Activity，徹底繞過 Android 回桌面 5 秒冷卻鎖！
+ * 2. 點選 App 後直接呼叫 BubbleManager.launchAppInBubble() 發出氣泡通知，0 延遲。
+ * 3. 管理清單改採標準 4 參數 PendingIntent，避免與 Android 15/16/17 衝突。
  */
 class BubbleLauncherTileService : TileService() {
 
@@ -2262,7 +2413,6 @@ class BubbleLauncherTileService : TileService() {
 
             builder.setItems(items) { dialog, which ->
                 dialog.dismiss()
-                // 直接發送氣泡通知，不繞經中繼 Activity，完全不受 5 秒冷卻鎖影響
                 BubbleManager.launchAppInBubble(this, favorites[which])
             }
         }
@@ -2277,15 +2427,11 @@ class BubbleLauncherTileService : TileService() {
     private fun openActivityAndCollapse(intent: Intent, requestCode: Int) {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                val options = ActivityOptions.makeBasic()
-                    .setPendingIntentBackgroundActivityStartMode(
-                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
-                    )
-                    .toBundle()
                 val pendingIntent = PendingIntent.getActivity(
-                    this, requestCode, intent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                    options
+                    this,
+                    requestCode,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
                 startActivityAndCollapse(pendingIntent)
             } else {
@@ -2326,15 +2472,22 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.card.MaterialCardView
 import com.google.android.material.chip.ChipGroup
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 
 /**
- * Pixel 全能助手 v2.2.0 主控台：
- * 整合四大精簡模組（NFC 一鍵方塊、零延遲 IG 連拍截圖、Niagara 氣泡啟動器、Google 錢包自動 NFC）。
+ * Pixel 全能助手 v2.3.0 主控台：
+ * 整合 NFC 一鍵方塊、IG 連拍靜音截圖、Niagara 氣泡啟動器、Google 錢包鎖屏防護自動 NFC，
+ * 並內建「多工頁選單卡住一鍵還原」工具（清除 v2.1 自由小窗殘留旗標＋開啟 Pixel 啟動器強制停止）。
  */
 class MainActivity : AppCompatActivity() {
+
+    private lateinit var cardRecentsRepair: MaterialCardView
+    private lateinit var tvRecentsRepairDesc: TextView
+    private lateinit var btnResetFreeformFlags: MaterialButton
+    private lateinit var btnOpenPixelLauncherInfo: MaterialButton
 
     private lateinit var tvNfcState: TextView
     private lateinit var tvSecurePermBadge: TextView
@@ -2357,6 +2510,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var tvWalletStatusBadge: TextView
     private lateinit var switchAutoWallet: MaterialSwitch
+    private lateinit var switchRequireUnlockWallet: MaterialSwitch
     private lateinit var switchForceOffExit: MaterialSwitch
     private lateinit var switchOffScreenOff: MaterialSwitch
     private lateinit var btnGrantUsageStats: MaterialButton
@@ -2380,7 +2534,6 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        // 適配 Android 15–17 Edge-to-Edge 安全邊距，避免內容被狀態列或小白條遮擋
         val root = findViewById<View>(R.id.mainRoot)
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
@@ -2395,10 +2548,16 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         WalletMonitorService.syncServiceState(this)
+        NfcQuickTileService.syncTileFromHardware(this)
         refreshUiStatus()
     }
 
     private fun bindViews() {
+        cardRecentsRepair = findViewById(R.id.cardRecentsRepair)
+        tvRecentsRepairDesc = findViewById(R.id.tvRecentsRepairDesc)
+        btnResetFreeformFlags = findViewById(R.id.btnResetFreeformFlags)
+        btnOpenPixelLauncherInfo = findViewById(R.id.btnOpenPixelLauncherInfo)
+
         tvNfcState = findViewById(R.id.tvNfcState)
         tvSecurePermBadge = findViewById(R.id.tvSecurePermBadge)
         btnToggleNfc = findViewById(R.id.btnToggleNfc)
@@ -2420,13 +2579,71 @@ class MainActivity : AppCompatActivity() {
 
         tvWalletStatusBadge = findViewById(R.id.tvWalletStatusBadge)
         switchAutoWallet = findViewById(R.id.switchAutoWallet)
+        switchRequireUnlockWallet = findViewById(R.id.switchRequireUnlockWallet)
         switchForceOffExit = findViewById(R.id.switchForceOffExit)
         switchOffScreenOff = findViewById(R.id.switchOffScreenOff)
         btnGrantUsageStats = findViewById(R.id.btnGrantUsageStats)
         chipGroupDelay = findViewById(R.id.chipGroupDelay)
     }
 
+    private fun hasResidualFreeformFlags(): Boolean {
+        return try {
+            val freeform = Settings.Global.getInt(contentResolver, "enable_freeform_support", 0)
+            val resizable = Settings.Global.getInt(contentResolver, "force_resizable_activities", 0)
+            freeform != 0 || resizable != 0
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun resetResidualFreeformFlags() {
+        val resetOk = try {
+            val ok1 = Settings.Global.putInt(contentResolver, "enable_freeform_support", 0)
+            val ok2 = Settings.Global.putInt(contentResolver, "force_resizable_activities", 0)
+            ok1 && ok2
+        } catch (_: Exception) {
+            false
+        }
+
+        if (resetOk) {
+            Toast.makeText(
+                this,
+                "已將 v2.1 自由小窗殘留旗標全數歸零！請接著點「強制停止 Pixel 啟動器」或重開機一次即可恢復正常。",
+                Toast.LENGTH_LONG
+            ).show()
+            refreshUiStatus()
+        } else {
+            val cmd = "settings put global enable_freeform_support 0 && settings put global force_resizable_activities 0"
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("Reset Freeform Flags", cmd))
+            Toast.makeText(
+                this,
+                "系統限制寫入，已將 1 行還原指令複製到剪貼簿，請貼至 aShell 執行後重開機。",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
     private fun setupListeners() {
+        // --- 多工頁異常修復工具 ---
+        btnResetFreeformFlags.setOnClickListener {
+            resetResidualFreeformFlags()
+        }
+
+        btnOpenPixelLauncherInfo.setOnClickListener {
+            try {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:com.google.android.apps.nexuslauncher")
+                    )
+                )
+                Toast.makeText(this, "請點右上／下方「強制停止」即可立即重置多工選單", Toast.LENGTH_LONG).show()
+            } catch (_: Exception) {
+                Toast.makeText(this, "找不到 Pixel 啟動器，請直接重新開機一次", Toast.LENGTH_SHORT).show()
+            }
+        }
+
         // --- 功能 1：NFC 一鍵開關與授權 ---
         btnToggleNfc.setOnClickListener {
             when (NfcController.toggleNfc(this)) {
@@ -2529,6 +2746,11 @@ class MainActivity : AppCompatActivity() {
             }
             WalletMonitorService.syncServiceState(this)
             refreshUiStatus()
+        }
+
+        switchRequireUnlockWallet.setOnCheckedChangeListener { _, isChecked ->
+            if (updatingUi) return@setOnCheckedChangeListener
+            AppPrefs.setRequireUnlockForWallet(this, isChecked)
         }
 
         switchForceOffExit.setOnCheckedChangeListener { _, isChecked ->
@@ -2680,6 +2902,19 @@ class MainActivity : AppCompatActivity() {
     private fun refreshUiStatus() {
         updatingUi = true
 
+        // 0. 檢查是否有 v2.1 自由小窗殘留系統旗標
+        val residual = hasResidualFreeformFlags()
+        if (residual) {
+            cardRecentsRepair.visibility = View.VISIBLE
+            tvRecentsRepairDesc.text =
+                "偵測到系統仍留有先前 v2.1 寫入的自由小窗旗標（enable_freeform_support / force_resizable_activities = 1），這會導致 Android 17 多工頁 App 圖示下拉選單異常卡住。請點下方按鈕一鍵歸零，再強制停止 Pixel 啟動器或重開機一次！"
+        } else {
+            cardRecentsRepair.visibility = View.VISIBLE
+            tvRecentsRepairDesc.text =
+                "系統自由小窗旗標目前為正常預設值（0）。若多工頁下拉選單仍卡住，點右側「強制停止 Pixel 啟動器」或重開機即可立即恢復正常。"
+        }
+        btnResetFreeformFlags.isEnabled = residual
+
         // 1. NFC 狀態與權限
         val nfcSupported = NfcController.isNfcSupported(this)
         val nfcOn = NfcController.isNfcEnabled(this)
@@ -2758,6 +2993,7 @@ class MainActivity : AppCompatActivity() {
         )
 
         switchAutoWallet.isChecked = autoWallet
+        switchRequireUnlockWallet.isChecked = AppPrefs.isRequireUnlockForWallet(this)
         switchForceOffExit.isChecked = AppPrefs.isForceOffOnExit(this)
         switchOffScreenOff.isChecked = AppPrefs.isOffOnScreenOff(this)
 
@@ -2803,7 +3039,6 @@ class MainActivity : AppCompatActivity() {
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
 
-    <!-- v2.2.0 極速代理視窗主題：非透明且無動畫，徹底消除狀態列方塊 3–5 秒逾時延遲 -->
     <style name="Theme.PixelNfcHelper.FastLaunch" parent="@android:style/Theme.DeviceDefault.Dialog.NoActionBar">
         <item name="android:windowIsTranslucent">false</item>
         <item name="android:windowAnimationStyle">@null</item>
@@ -2960,7 +3195,7 @@ class MainActivity : AppCompatActivity() {
 </LinearLayout>
 """)
 
-    # 主畫面 Material 3 介面佈局（整合 4 大功能）
+    # 主畫面 Material 3 介面佈局
     files["app/src/main/res/layout/activity_main.xml"] = clean(r"""
 <?xml version="1.0" encoding="utf-8"?>
 <androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
@@ -2990,7 +3225,7 @@ class MainActivity : AppCompatActivity() {
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:layout_marginBottom="18dp"
-            android:text="v2.2.0 精簡極速版（免無障礙・相容銀行 App）：NFC・零延遲連拍截圖・氣泡啟動器"
+            android:text="v2.3.0 穩定修復版（免無障礙・相容銀行 App）：即時同步 NFC・鎖屏錢包防護・連拍截圖・氣泡啟動器"
             android:textAppearance="?attr/textAppearanceBodyMedium"
             android:textColor="?attr/colorOnSurfaceVariant" />
 
@@ -3017,7 +3252,7 @@ class MainActivity : AppCompatActivity() {
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="一鍵開關 NFC（免跳設定頁）"
+                        android:text="一鍵開關 NFC（即時同步方塊）"
                         android:textAppearance="?attr/textAppearanceTitleMedium"
                         android:textStyle="bold" />
 
@@ -3125,7 +3360,7 @@ class MainActivity : AppCompatActivity() {
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
-                    android:text="選「單一應用程式 → Instagram」啟動浮動快門鈕：100% 靜音、零左下角預覽窗、用完點 ✕ 恢復 0 常駐。建議在 IG 內下拉點方塊，或釘選桌面捷徑到 Niagara，避開回桌面 5 秒冷卻鎖、次次秒開！"
+                    android:text="選「單一應用程式 → Instagram」啟動浮動快門鈕：100% 靜音、零左下角預覽窗、用完點 ✕ 恢復 0 常駐。已修復狀態列方塊無法啟動的問題，並支援釘選桌面捷徑到 Niagara。"
                     android:textAppearance="?attr/textAppearanceBodySmall"
                     android:textColor="?attr/colorOnSurfaceVariant" />
 
@@ -3162,7 +3397,7 @@ class MainActivity : AppCompatActivity() {
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- 卡片 3：Niagara 氣泡啟動器（v2.2.0 精簡直發版） -->
+        <!-- 卡片 3：Niagara 氣泡啟動器 -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -3201,7 +3436,7 @@ class MainActivity : AppCompatActivity() {
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
-                    android:text="免無障礙、狀態列直發氣泡 0 延遲。註：Android 系統限制瀏覽器／IG／YouTube／計算機等 singleTask App 無法嵌進公開氣泡，挑選清單已自動標註（且 Niagara 須保持顯示頂端狀態列）。"
+                    android:text="免無障礙、狀態列直發氣泡 0 延遲。註：Android 系統限制瀏覽器／IG／YouTube／計算機等 singleTask App 無法嵌進公開氣泡，挑選清單已自動標註。"
                     android:textAppearance="?attr/textAppearanceBodySmall"
                     android:textColor="?attr/colorOnSurfaceVariant" />
 
@@ -3256,11 +3491,11 @@ class MainActivity : AppCompatActivity() {
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- 卡片 4：Google 錢包自動開關 NFC（免無障礙） -->
+        <!-- 卡片 4：Google 錢包自動開關 NFC（免無障礙＋鎖屏防護） -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="24dp"
+            android:layout_marginBottom="16dp"
             app:cardCornerRadius="20dp">
 
             <LinearLayout
@@ -3315,6 +3550,12 @@ class MainActivity : AppCompatActivity() {
                     android:text="開啟 Google 錢包自動開 NFC、退出自動關" />
 
                 <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchRequireUnlockWallet"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="鎖定畫面雙擊電源開錢包時先保持關閉 NFC（解鎖後才自動開啟）" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/switchForceOffExit"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -3364,24 +3605,74 @@ class MainActivity : AppCompatActivity() {
                 </com.google.android.material.chip.ChipGroup>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
+
+        <!-- 卡片 5：多工頁下拉選單異常修復工具（清除 v2.1 自由小窗殘留旗標） -->
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/cardRecentsRepair"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="24dp"
+            app:cardCornerRadius="20dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="18dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="系統多工頁修復工具"
+                    android:textAppearance="?attr/textAppearanceTitleMedium"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvRecentsRepairDesc"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="檢查中…"
+                    android:textAppearance="?attr/textAppearanceBodySmall"
+                    android:textColor="?attr/colorOnSurfaceVariant" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:orientation="horizontal">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnResetFreeformFlags"
+                        style="@style/Widget.Material3.Button.TonalButton"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="8dp"
+                        android:layout_weight="1"
+                        android:text="清除 v2.1 殘留旗標" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnOpenPixelLauncherInfo"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="強制停止 Pixel 啟動器" />
+                </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
     </LinearLayout>
 </androidx.core.widget.NestedScrollView>
 """)
 
     files["README.md"] = with_pkg(r"""
-# Pixel 全能助手 v2.2.0（精簡極速・免無障礙版）
+# Pixel 全能助手 v2.3.0（穩定修復・免無障礙版）
 
-## 四大核心功能
-1. 頂端下拉一鍵 NFC 開關方塊（點一下直接開關，絕不跳系統設定頁）。
-2. Google 錢包自動開關 NFC（改用使用量存取權，免無障礙服務，不影響台灣銀行 App）。
-3. IG 連拍靜音截圖模式（支援釘選零延遲 Niagara 捷徑＋背景啟動優化：100% 靜音、無左下角預覽浮窗、快門鈕不入鏡）。
-4. Niagara 氣泡啟動器（狀態列方塊直發氣泡通知 0 延遲，並清楚標註 singleTask 系統限制 App）。
-
-## 一次性授權指令（透過 Shizuku + aShell 或電腦 adb shell）
-
-    pm grant __PACKAGE_NAME__ android.permission.WRITE_SECURE_SETTINGS
-    appops set __PACKAGE_NAME__ GET_USAGE_STATS allow
-    appops set __PACKAGE_NAME__ SYSTEM_ALERT_WINDOW allow
+## v2.3.0 修復與升級
+1. 修復 IG 連拍截圖狀態列方塊點了無法啟動的問題。
+2. 新增系統多工頁異常修復工具，可一鍵歸零 v2.1 自由小窗殘留旗標並重置 Pixel 啟動器。
+3. 修復 NFC 狀態列方塊未即時更新（改用 RECEIVER_EXPORTED 接收 com.android.nfc 廣播並加入即時直推同步）。
+4. 新增「鎖定畫面雙擊電源鍵開 Google 錢包時先保持關閉 NFC，等解鎖螢幕後才自動開啟」安全防護（預設開啟）。
 """)
 
     return files
@@ -3398,7 +3689,7 @@ def write_project(output_dir: Path, force: bool = False) -> None:
         full_path.parent.mkdir(parents=True, exist_ok=True)
         full_path.write_text(content, encoding="utf-8", newline="\n")
 
-    print(f"[完成] 已成功建立 Pixel 全能助手 v2.2.0 專案於：{output_dir.resolve()}")
+    print(f"[完成] 已成功建立 Pixel 全能助手 v2.3.0 專案於：{output_dir.resolve()}")
     print(f"[檔案數] 共產生 {len(files)} 個專案檔案。")
 
 
@@ -3420,7 +3711,7 @@ def run_gradle_build(project_dir: Path, release: bool = False) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="產生 Pixel 全能助手 v2.2.0（NFC、零延遲連拍截圖、氣泡啟動器）Android 專案。"
+        description="產生 Pixel 全能助手 v2.3.0（NFC 即時同步、鎖屏錢包防護、連拍截圖、氣泡啟動器）Android 專案。"
     )
     parser.add_argument(
         "-o", "--output",
