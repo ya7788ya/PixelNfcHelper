@@ -197,7 +197,7 @@ dependencies {
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.VIBRATE" />
 
-    <!-- 功能 4：Niagara 自由小窗／氣泡啟動器 -->
+    <!-- 功能 4：Niagara 氣泡啟動器 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"
@@ -221,6 +221,11 @@ dependencies {
             android:name=".MainActivity"
             android:exported="true">
             <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
         <!-- 功能 3：極速授權代理視窗（支援從狀態列方塊與 Niagara 零延遲桌面捷徑啟動） -->
         <activity
             android:name=".ScreenshotProjectionActivity"
@@ -338,7 +343,7 @@ import com.google.android.material.color.DynamicColorsOptions
 
 /**
  * 應用程式進入點：僅對 AppCompatActivity 套用 Material You 動態取色，
- * 讓極速代理視窗（截圖／小窗）跳過主題重載以達成毫秒級啟動。
+ * 讓極速代理視窗（截圖／氣泡）跳過主題重載以達成毫秒級啟動。
  */
 class PixelNfcApp : Application() {
     override fun onCreate() {
@@ -695,7 +700,6 @@ class WalletMonitorService : Service() {
             "com.android.systemui",
             "com.google.android.gms",
             "com.android.permissioncontroller",
-            "com.google.android.permissioncontroller",
             "com.google.android.inputmethod.latin",
             "android"
         )
@@ -2799,7 +2803,7 @@ class MainActivity : AppCompatActivity() {
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
 
-    <!-- v2.1.0 極速代理視窗主題：非透明且無動畫，徹底消除狀態列方塊 3–5 秒逾時延遲 -->
+    <!-- v2.2.0 極速代理視窗主題：非透明且無動畫，徹底消除狀態列方塊 3–5 秒逾時延遲 -->
     <style name="Theme.PixelNfcHelper.FastLaunch" parent="@android:style/Theme.DeviceDefault.Dialog.NoActionBar">
         <item name="android:windowIsTranslucent">false</item>
         <item name="android:windowAnimationStyle">@null</item>
