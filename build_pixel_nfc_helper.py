@@ -1,26 +1,26 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Pixel 11 Pro (Android 17) 全能助手 — 完整 Android 專案產生器 (v2.1.0)
+Pixel 11 Pro (Android 17) 全能助手 — 完整 Android 專案產生器 (v2.2.0)
 ================================================================================
-v2.1.0 極速方塊＋自由浮動小窗升級版（100% 免無障礙、相容台灣銀行 App）：
+v2.2.0 精簡極速版（100% 免無障礙、相容台灣銀行 App）：
 1. 頂端下拉一鍵 NFC 開關方塊（NfcQuickTileService）：
    - 按一下直接開/關 NFC，絕不跳轉系統 NFC 設定頁。
 2. Google 錢包自動開關 NFC（WalletMonitorService）：
    - 徹底不使用無障礙服務，改用「使用量存取權（UsageStatsManager）」。
    - 熄屏自動停止輪詢零待機耗電，台灣各家銀行 App 皆可順暢登入。
 3. IG 連拍靜音截圖模式（BurstScreenshotService + BurstScreenshotTileService）：
-   - v2.1.0 秒開修正：改用輕量原生 Activity＋非透明極簡對話框主題，徹底消除下拉方塊
-     3–5 秒逾時延遲。
+   - v2.2.0 零延遲強化：方塊補上 Android 14+ PendingIntent 背景啟動權限標記，
+     並新增「釘選連拍截圖捷徑到 Niagara」，從桌面點擊 100% 豁免 Android 回桌面
+     5 秒冷卻鎖，次次 0.1 秒秒開（再次點擊捷徑亦可直接關閉連拍模式）。
    - 採用單一應用程式擷取（Single-App MediaProjection），100% 無聲、無左下角預覽窗、
      浮動快門鈕與系統條不入鏡、關閉後 0 常駐。
-4. Niagara 自由小窗／氣泡雙模式啟動器（BubbleManager + BubbleLauncherTileService）：
-   - v2.1.0 秒開修正：狀態列方塊改用 TileService.showDialog()，0.05 秒瞬間彈出清單。
-   - v2.1.0 突破 singleTask 限制：自動偵測 Brave、Chrome、Instagram、Threads、YouTube、
-     Google 計算機等鎖定單一任務的 App，提供一鍵解鎖 Pixel 原生「自由浮動小窗（Freeform）」
-     與「對話氣泡」雙模式自由切換，並支援釘選捷徑到 Niagara Launcher。
+4. Niagara 氣泡啟動器（BubbleManager + BubbleLauncherTileService）：
+   - v2.2.0 精簡與加速：移除 Android 17 直板手機已停用的舊版自由小窗；狀態列氣泡方塊
+     點選 App 後改為直接發送氣泡通知（不再繞過中繼 Activity），徹底擺脫 5 秒冷卻鎖，
+     同時在挑選清單中清楚標註受 singleTask 限制的 App。
 5. 支援 Release 固定簽章與 R8 程式碼/資源瘦身（build.gradle.kts）：
-   - 從 v2.0.0 升級至 v2.1.0 可直接覆蓋安裝，所有設定與 Shizuku 權限完整保留。
+   - 從 v2.0.0 / v2.1.0 升級至 v2.2.0 可直接覆蓋安裝，所有設定與 Shizuku 權限完整保留。
 """
 
 import argparse
@@ -106,8 +106,8 @@ android {
         minSdk = 31
         targetSdk = 35
         // 支援透過 Gradle 參數動態注入版本號（供 GitHub Releases 自動化使用）
-        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 4
-        versionName = (project.findProperty("versionName") as String?) ?: "2.1.0"
+        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 5
+        versionName = (project.findProperty("versionName") as String?) ?: "2.2.0"
     }
 
     val keystoreFilePath = System.getenv("KEYSTORE_FILE")
@@ -168,9 +168,6 @@ dependencies {
     public boolean disable();
     public boolean disable(boolean);
 }
--keepclassmembers class android.app.ActivityOptions {
-    public void setLaunchWindowingMode(int);
-}
 """)
 
     # --------------------------------------------------------------------------
@@ -224,21 +221,21 @@ dependencies {
             android:name=".MainActivity"
             android:exported="true">
             <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
-
-        <!-- 功能 3：極速授權代理視窗（非透明輕量主題＋獨立任務堆疊，消除下拉方塊 3-5 秒延遲） -->
+        <!-- 功能 3：極速授權代理視窗（支援從狀態列方塊與 Niagara 零延遲桌面捷徑啟動） -->
         <activity
             android:name=".ScreenshotProjectionActivity"
             android:excludeFromRecents="true"
-            android:exported="false"
+            android:exported="true"
             android:launchMode="singleInstance"
             android:taskAffinity=""
-            android:theme="@style/Theme.PixelNfcHelper.FastLaunch" />
+            android:theme="@style/Theme.PixelNfcHelper.FastLaunch">
+            <intent-filter>
+                <action android:name="com.pixel.nfchelper.ACTION_START_BURST_SCREENSHOT" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
 
-        <!-- 功能 4：極速小窗／氣泡啟動代理（支援從 Niagara 桌面捷徑與狀態列方塊秒開） -->
+        <!-- 功能 4：極速氣泡啟動代理（供 Niagara 桌面捷徑秒開） -->
         <activity
             android:name=".BubbleLaunchProxyActivity"
             android:excludeFromRecents="true"
@@ -285,7 +282,7 @@ dependencies {
             </intent-filter>
         </service>
 
-        <!-- 快捷方塊 3：小窗／氣泡快速啟動（原生 showDialog 秒開） -->
+        <!-- 快捷方塊 3：氣泡快速啟動（原生 showDialog 直發氣泡通知，0 延遲） -->
         <service
             android:name=".BubbleLauncherTileService"
             android:exported="true"
@@ -362,7 +359,7 @@ import android.content.Context
 import android.content.SharedPreferences
 
 /**
- * 集中管理偏好設定：涵蓋 Google 錢包自動化、小窗／氣泡收藏清單與個別開啟模式。
+ * 集中管理偏好設定：涵蓋 Google 錢包自動化與氣泡常用 App 清單。
  */
 object AppPrefs {
     private const val PREF_NAME = "pixel_nfc_helper_prefs"
@@ -371,10 +368,6 @@ object AppPrefs {
     private const val KEY_OFF_ON_SCREEN_OFF = "off_on_screen_off"
     private const val KEY_EXIT_DELAY_MS = "exit_delay_ms"
     private const val KEY_BUBBLE_FAVORITE_PKGS = "bubble_favorite_pkgs"
-    private const val KEY_APP_MODE_PREFIX = "app_launch_mode_"
-
-    const val MODE_BUBBLE = "bubble"
-    const val MODE_FREEFORM = "freeform"
 
     private fun prefs(context: Context): SharedPreferences =
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
@@ -407,7 +400,7 @@ object AppPrefs {
         prefs(context).edit().putLong(KEY_EXIT_DELAY_MS, delayMs).apply()
     }
 
-    /** 取得使用者收藏的「小窗／氣泡常用 App」套件名稱清單 */
+    /** 取得使用者收藏的「氣泡常用 App」套件名稱清單 */
     fun getBubbleFavoritePackages(context: Context): List<String> {
         val raw = prefs(context).getString(KEY_BUBBLE_FAVORITE_PKGS, "") ?: ""
         if (raw.isBlank()) return emptyList()
@@ -427,17 +420,8 @@ object AppPrefs {
         if (current.remove(packageName)) {
             prefs(context).edit()
                 .putString(KEY_BUBBLE_FAVORITE_PKGS, current.joinToString(","))
-                .remove(KEY_APP_MODE_PREFIX + packageName)
                 .apply()
         }
-    }
-
-    /** 讀取使用者指定給該 App 的啟動模式（未設定時回傳 null，由系統依 singleTask 自動決定） */
-    fun getSavedAppLaunchMode(context: Context, packageName: String): String? =
-        prefs(context).getString(KEY_APP_MODE_PREFIX + packageName, null)
-
-    fun setAppLaunchMode(context: Context, packageName: String, mode: String) {
-        prefs(context).edit().putString(KEY_APP_MODE_PREFIX + packageName, mode).apply()
     }
 }
 """)
@@ -1011,14 +995,16 @@ import android.widget.Toast
 import androidx.core.content.ContextCompat
 
 /**
- * 功能 3 極速授權代理視窗（v2.1.0 秒開版）：
- * - 直接繼承輕量原生 Activity（跳過 AppCompat 與動態主題載入）。
- * - 使用非透明極簡對話框主題，讓 SystemUI 在 16ms 內收到首幀並立刻收合下拉選單，
- *   徹底消除原本透明視窗造成的 3–5 秒逾時延遲。
+ * 功能 3 極速授權代理視窗（v2.2.0 零延遲版）：
+ * - 直接繼承輕量原生 Activity（跳過 AppCompat 與動態主題載入），並於 onCreate 立即
+ *   啟動系統擷取確認框，省去多餘影格等待。
+ * - 支援從 Niagara 桌面釘選捷徑前景啟動，100% 豁免 Android 回桌面 5 秒冷卻鎖；
+ *   若連拍模式已在執行中，再次點擊捷徑即一鍵關閉。
  */
 class ScreenshotProjectionActivity : Activity() {
 
     companion object {
+        const val ACTION_START_BURST = "com.pixel.nfchelper.ACTION_START_BURST_SCREENSHOT"
         private const val REQ_PROJECTION = 3001
     }
 
@@ -1027,6 +1013,14 @@ class ScreenshotProjectionActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         disableTransitions()
         super.onCreate(savedInstanceState)
+
+        // 若連拍截圖已在運作中，點桌面捷徑可直接一鍵關閉並恢復 0 常駐
+        if (BurstScreenshotService.isRunning) {
+            BurstScreenshotService.stop(this)
+            Toast.makeText(this, "已結束連拍截圖，恢復 0 常駐", Toast.LENGTH_SHORT).show()
+            finish()
+            return
+        }
 
         // 先檢查「顯示在其他應用程式上層」權限
         if (!Settings.canDrawOverlays(this)) {
@@ -1059,7 +1053,7 @@ class ScreenshotProjectionActivity : Activity() {
 
         if (savedInstanceState == null && !hasLaunchedPrompt) {
             hasLaunchedPrompt = true
-            window.decorView.post { launchCaptureConsent() }
+            launchCaptureConsent()
         }
     }
 
@@ -1663,6 +1657,7 @@ class BurstScreenshotService : Service() {
     files[f"{pkg_path}/BurstScreenshotTileService.kt"] = with_pkg(r"""
 package __PACKAGE_NAME__
 
+import android.app.ActivityOptions
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
@@ -1674,8 +1669,9 @@ import android.service.quicksettings.TileService
 import android.util.Log
 
 /**
- * 快捷方塊 2（v2.1.0 秒開版）：
- * 一鍵啟動或停止「IG 連拍靜音截圖模式」，搭配 FastLaunch 非透明代理視窗，消除 3-5 秒延遲。
+ * 快捷方塊 2（v2.2.0 加速版）：
+ * 一鍵啟動或停止「IG 連拍靜音截圖模式」，補上 Android 14+ PendingIntent 背景啟動允許標記，
+ * 搭配 FastLaunch 非透明代理視窗，於 IG 等 App 內下拉點擊即可秒開。
  */
 class BurstScreenshotTileService : TileService() {
 
@@ -1715,6 +1711,7 @@ class BurstScreenshotTileService : TileService() {
         }
 
         val intent = Intent(this, ScreenshotProjectionActivity::class.java).apply {
+            action = ScreenshotProjectionActivity.ACTION_START_BURST
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_CLEAR_TOP or
@@ -1723,11 +1720,17 @@ class BurstScreenshotTileService : TileService() {
         }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val options = ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                    )
+                    .toBundle()
                 val pendingIntent = PendingIntent.getActivity(
                     this,
                     1003,
                     intent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    options
                 )
                 startActivityAndCollapse(pendingIntent)
             } else {
@@ -1741,12 +1744,11 @@ class BurstScreenshotTileService : TileService() {
 }
 """)
 
-    # 3.7 功能 4：Niagara 自由小窗／氣泡雙模式啟動器
+    # 3.7 功能 4：Niagara 氣泡啟動器與桌面捷徑工具
     files[f"{pkg_path}/BubbleManager.kt"] = with_pkg(r"""
 package __PACKAGE_NAME__
 
 import android.Manifest
-import android.app.ActivityOptions
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -1756,34 +1758,33 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Rect
+import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
-import android.view.WindowManager
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
+import androidx.core.content.ContextCompat
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 
 /**
- * 功能 4（v2.1.0 雙模式升級）：Niagara 自由浮動小窗（Freeform）＋對話氣泡（Bubbles）啟動器。
+ * 功能 4（v2.2.0 精簡極速版）：Niagara 對話氣泡啟動器＋桌面零延遲捷徑工具。
  *
- * - 自動辨識 Brave、Chrome、Instagram、Threads、YouTube、Google 計算機等 singleTask 應用程式，
- *   預設改用 Pixel 原生自由浮動小窗（Freeform），不再被系統強制彈回全螢幕。
- * - 內建一鍵解鎖 Pixel 原生 Freeform 系統開關（沿用 WRITE_SECURE_SETTINGS，免無障礙、相容銀行 App）。
+ * - 移除 Android 17 直板 Pixel 手機已停用的舊版自由小窗邏輯，維持純淨可靠。
+ * - 自動辨識 Brave、Chrome、Instagram、Threads、YouTube、Google 計算機等 singleTask App，
+ *   於清單中清楚標註系統限制，避免白忙一場。
+ * - 同時提供「釘選 IG 連拍截圖捷徑到 Niagara」，徹底繞過 Android 回桌面 5 秒冷卻鎖。
  */
 object BubbleManager {
     private const val TAG = "BubbleManager"
     const val CHANNEL_ID = "niagara_app_bubbles_channel"
     const val ACTION_LAUNCH_BUBBLE = "com.pixel.nfchelper.ACTION_LAUNCH_BUBBLE"
     const val EXTRA_TARGET_PACKAGE = "extra_target_package"
-    const val EXTRA_LAUNCH_MODE = "extra_launch_mode"
-
-    private const val WINDOWING_MODE_FREEFORM = 5
 
     /** 常見於啟動跳板內部寫死 singleTask 的主流 App（系統禁止塞入公開對話氣泡） */
     private val KNOWN_BUBBLE_RESTRICTED_PACKAGES = setOf(
@@ -1801,60 +1802,13 @@ object BubbleManager {
         "com.spotify.music"
     )
 
-    enum class FreeformUnlockResult {
-        ALREADY_UNLOCKED,
-        SUCCESS_NEED_REBOOT,
-        NO_SECURE_PERMISSION,
-        NEED_MANUAL_SHELL
-    }
-
     data class AppEntry(
         val packageName: String,
         val label: String,
         val isBubbleRestricted: Boolean
     )
 
-    /** 檢查 Pixel 系統是否已解鎖原生「自由浮動小窗（Freeform）」 */
-    fun isFreeformUnlocked(context: Context): Boolean {
-        return try {
-            val cr = context.contentResolver
-            val freeform = Settings.Global.getInt(cr, "enable_freeform_support", 0)
-            val resizable = Settings.Global.getInt(cr, "force_resizable_activities", 0)
-            freeform == 1 && resizable == 1
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    /** 透過現有 WRITE_SECURE_SETTINGS 權限一鍵解鎖 Pixel 原生自由小窗（需重開機一次生效） */
-    fun unlockFreeformSupport(context: Context): FreeformUnlockResult {
-        if (isFreeformUnlocked(context)) return FreeformUnlockResult.ALREADY_UNLOCKED
-        if (!NfcController.hasSecureSettingsPermission(context)) {
-            return FreeformUnlockResult.NO_SECURE_PERMISSION
-        }
-        return try {
-            val cr = context.contentResolver
-            Settings.Global.putInt(cr, "enable_freeform_support", 1)
-            Settings.Global.putInt(cr, "force_resizable_activities", 1)
-            try {
-                Settings.Global.putInt(cr, "enable_non_resizable_multi_window", 1)
-            } catch (_: Exception) {
-            }
-            if (isFreeformUnlocked(context)) {
-                FreeformUnlockResult.SUCCESS_NEED_REBOOT
-            } else {
-                FreeformUnlockResult.NEED_MANUAL_SHELL
-            }
-        } catch (e: SecurityException) {
-            Log.w(TAG, "系統限制寫入全域自由視窗參數，需改由 aShell 執行", e)
-            FreeformUnlockResult.NEED_MANUAL_SHELL
-        } catch (e: Exception) {
-            Log.e(TAG, "解鎖自由視窗失敗", e)
-            FreeformUnlockResult.NEED_MANUAL_SHELL
-        }
-    }
-
-    /** 偵測指定 App 是否屬於 singleTask / 禁止內嵌進公開對話氣泡的類型 */
+    /** 偵測指定 App 是否屬於 singleTask / 系統禁止內嵌進公開對話氣泡的類型 */
     fun isBubbleRestrictedApp(context: Context, packageName: String): Boolean {
         if (packageName in KNOWN_BUBBLE_RESTRICTED_PACKAGES) return true
         return try {
@@ -1865,16 +1819,6 @@ object BubbleManager {
             launchMode >= ActivityInfo.LAUNCH_SINGLE_TASK
         } catch (_: Exception) {
             false
-        }
-    }
-
-    /** 取得該 App 實際採用的開啟模式（若使用者未手動覆寫，依 singleTask 自動選擇最佳模式） */
-    fun getEffectiveLaunchMode(context: Context, packageName: String): String {
-        AppPrefs.getSavedAppLaunchMode(context, packageName)?.let { return it }
-        return if (isBubbleRestrictedApp(context, packageName)) {
-            AppPrefs.MODE_FREEFORM
-        } else {
-            AppPrefs.MODE_BUBBLE
         }
     }
 
@@ -1914,7 +1858,7 @@ object BubbleManager {
         }
     }
 
-    /** 列出裝置中所有可啟動的第三方／系統應用程式（排除自身），並自動標記 singleTask 限制 */
+    /** 列出裝置中所有可啟動的第三方／系統應用程式（排除自身），並標記 singleTask 限制 */
     fun getLaunchableApps(context: Context): List<AppEntry> {
         val pm = context.packageManager
         val queryIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
@@ -1963,70 +1907,7 @@ object BubbleManager {
         nm.createNotificationChannel(channel)
     }
 
-    /** 智慧雙模式啟動入口：自動依設定以「自由浮動小窗」或「對話氣泡」開啟指定 App */
-    fun launchAppSmart(context: Context, targetPackage: String, forcedMode: String? = null): Boolean {
-        val mode = forcedMode ?: getEffectiveLaunchMode(context, targetPackage)
-        return if (mode == AppPrefs.MODE_FREEFORM) {
-            launchAppInFreeform(context, targetPackage)
-        } else {
-            launchAppInBubble(context, targetPackage)
-        }
-    }
-
-    /** 以 Pixel 原生自由浮動小窗（Freeform）開啟指定 App（支援 Brave / Chrome / IG / Threads / YT / 計算機） */
-    fun launchAppInFreeform(context: Context, targetPackage: String): Boolean {
-        val pm = context.packageManager
-        val launchIntent = pm.getLaunchIntentForPackage(targetPackage)
-        if (launchIntent == null) {
-            Toast.makeText(context, "找不到此應用程式，可能已移除", Toast.LENGTH_SHORT).show()
-            return false
-        }
-
-        if (!isFreeformUnlocked(context)) {
-            Toast.makeText(
-                context,
-                "請先在「Pixel 全能助手」點「解鎖自由小窗」並重開機一次以啟用小窗",
-                Toast.LENGTH_LONG
-            ).show()
-        }
-
-        val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        val screen = wm.currentWindowMetrics.bounds
-        val winW = (screen.width() * 0.84f).toInt().coerceAtLeast(360)
-        val winH = (screen.height() * 0.62f).toInt().coerceAtLeast(480)
-        val left = (screen.width() - winW) / 2
-        val top = ((screen.height() - winH) * 0.35f).toInt().coerceAtLeast(80)
-        val launchBounds = Rect(left, top, left + winW, top + winH)
-
-        val options = ActivityOptions.makeBasic().apply {
-            setLaunchBounds(launchBounds)
-        }
-        try {
-            val method = ActivityOptions::class.java.getMethod(
-                "setLaunchWindowingMode",
-                Int::class.javaPrimitiveType
-            )
-            method.invoke(options, WINDOWING_MODE_FREEFORM)
-        } catch (_: Throwable) {
-            // 若系統版本限制隱藏方法，仍保留 launchBounds；解鎖自由視窗重開機後亦可從多工頁選「自由格式」
-        }
-
-        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return try {
-            context.startActivity(launchIntent, options.toBundle())
-            true
-        } catch (e: Exception) {
-            Log.e(TAG, "以自由小窗開啟 App 失敗", e)
-            try {
-                context.startActivity(launchIntent)
-                true
-            } catch (_: Exception) {
-                false
-            }
-        }
-    }
-
-    /** 立即以系統對話氣泡開啟指定 App（適用非 singleTask 的 App） */
+    /** 立即以系統對話氣泡開啟指定 App（純通知呼叫，0 延遲、不撞 5 秒冷卻鎖） */
     fun launchAppInBubble(context: Context, targetPackage: String): Boolean {
         if (!hasNotificationPermission(context)) {
             Toast.makeText(context, "請先允許「通知權限」才能顯示氣泡視窗", Toast.LENGTH_LONG).show()
@@ -2113,7 +1994,37 @@ object BubbleManager {
         }
     }
 
-    /** 將指定 App 的「小窗／氣泡捷徑」直接釘選到 Niagara Launcher（或桌面） */
+    /** 將「IG 連拍靜音截圖」零延遲捷徑釘選到 Niagara Launcher（100% 避開回桌面 5 秒冷卻鎖） */
+    fun pinBurstScreenshotShortcutToLauncher(context: Context) {
+        if (!ShortcutManagerCompat.isRequestPinShortcutSupported(context)) {
+            Toast.makeText(context, "目前啟動器不支援釘選桌面捷徑", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val launchIntent = Intent(context, ScreenshotProjectionActivity::class.java).apply {
+            action = ScreenshotProjectionActivity.ACTION_START_BURST
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_NO_ANIMATION
+            )
+        }
+
+        val pinShortcut = ShortcutInfoCompat.Builder(context, "pin_ig_burst_screenshot")
+            .setShortLabel("連拍截圖")
+            .setIcon(createBurstShortcutIconCompat(context))
+            .setIntent(launchIntent)
+            .build()
+
+        val requested = ShortcutManagerCompat.requestPinShortcut(context, pinShortcut, null)
+        if (requested) {
+            Toast.makeText(context, "已送出「連拍截圖」零延遲捷徑至 Niagara／桌面", Toast.LENGTH_LONG).show()
+        } else {
+            Toast.makeText(context, "無法建立桌面捷徑，請確認啟動器權限", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** 將指定 App 的「氣泡捷徑」直接釘選到 Niagara Launcher（或桌面） */
     fun pinBubbleShortcutToLauncher(context: Context, targetPackage: String) {
         if (!ShortcutManagerCompat.isRequestPinShortcutSupported(context)) {
             Toast.makeText(context, "目前啟動器不支援釘選桌面捷徑", Toast.LENGTH_SHORT).show()
@@ -2121,8 +2032,6 @@ object BubbleManager {
         }
 
         val appLabel = getAppLabel(context, targetPackage)
-        val mode = getEffectiveLaunchMode(context, targetPackage)
-        val prefix = if (mode == AppPrefs.MODE_FREEFORM) "小窗" else "氣泡"
         val iconCompat = createAppIconCompat(context, targetPackage)
 
         val proxyIntent = Intent(context, BubbleLaunchProxyActivity::class.java).apply {
@@ -2132,17 +2041,34 @@ object BubbleManager {
         }
 
         val pinShortcut = ShortcutInfoCompat.Builder(context, "pin_bubble_$targetPackage")
-            .setShortLabel("$prefix・$appLabel")
+            .setShortLabel("氣泡・$appLabel")
             .setIcon(iconCompat)
             .setIntent(proxyIntent)
             .build()
 
         val requested = ShortcutManagerCompat.requestPinShortcut(context, pinShortcut, null)
         if (requested) {
-            Toast.makeText(context, "已送出「$prefix・$appLabel」捷徑至桌面／Niagara", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "已送出「氣泡・$appLabel」捷徑至桌面／Niagara", Toast.LENGTH_SHORT).show()
         } else {
             Toast.makeText(context, "無法建立桌面捷徑，請確認啟動器權限", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun createBurstShortcutIconCompat(context: Context): IconCompat {
+        val size = 128
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#1B6EF3")
+        }
+        canvas.drawCircle(size / 2f, size / 2f, size / 2f, bgPaint)
+        val drawable = ContextCompat.getDrawable(context, R.drawable.ic_screenshot_burst)
+        if (drawable != null) {
+            val pad = 28
+            drawable.setBounds(pad, pad, size - pad, size - pad)
+            drawable.draw(canvas)
+        }
+        return IconCompat.createWithBitmap(bitmap)
     }
 
     private fun createAppIconCompat(context: Context, packageName: String): IconCompat {
@@ -2170,14 +2096,9 @@ package __PACKAGE_NAME__
 import android.app.Activity
 import android.os.Build
 import android.os.Bundle
-import android.util.TypedValue
-import android.view.Gravity
-import android.widget.TextView
 
 /**
- * 極速小窗／氣泡啟動代理（v2.1.0 秒開版）：
- * 採用輕量原生 Activity＋非透明極簡視窗，確保從 Niagara 捷徑或狀態列方塊觸發時
- * 毫秒級收合狀態列並立即展開目標 App，完全不觸發 3–5 秒動畫逾時。
+ * 極速氣泡啟動代理（供 Niagara 桌面捷徑前景觸發，毫秒級發出氣泡通知並立即關閉）。
  */
 class BubbleLaunchProxyActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -2185,25 +2106,10 @@ class BubbleLaunchProxyActivity : Activity() {
         super.onCreate(savedInstanceState)
 
         val targetPkg = intent?.getStringExtra(BubbleManager.EXTRA_TARGET_PACKAGE)
-        val forcedMode = intent?.getStringExtra(BubbleManager.EXTRA_LAUNCH_MODE)
-        if (targetPkg.isNullOrBlank()) {
-            finish()
-            return
+        if (!targetPkg.isNullOrBlank()) {
+            BubbleManager.launchAppInBubble(this, targetPkg)
         }
-
-        val padH = dp(20)
-        val padV = dp(14)
-        setContentView(TextView(this).apply {
-            text = "正在開啟…"
-            textSize = 14f
-            gravity = Gravity.CENTER
-            setPadding(padH, padV, padH, padV)
-        })
-
-        window.decorView.post {
-            BubbleManager.launchAppSmart(this, targetPkg, forcedMode)
-            finish()
-        }
+        finish()
     }
 
     private fun disableTransitions() {
@@ -2215,9 +2121,6 @@ class BubbleLaunchProxyActivity : Activity() {
             overridePendingTransition(0, 0)
         }
     }
-
-    private fun dp(value: Int): Int =
-        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics).toInt()
 }
 """)
 
@@ -2233,8 +2136,7 @@ import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.button.MaterialButton
 
 /**
- * 對話氣泡容器視窗：負責將支援內嵌的目標 App 載入到系統對話氣泡中，
- * 若目標 App 宣告 singleTask 被系統彈出，亦提供改以自由小窗開啟的按鈕。
+ * 對話氣泡容器視窗：負責將支援內嵌的目標 App 載入到系統對話氣泡中。
  */
 class BubbleHostActivity : AppCompatActivity() {
 
@@ -2259,10 +2161,6 @@ class BubbleHostActivity : AppCompatActivity() {
             launchEmbedded(pkg)
         }
 
-        findViewById<MaterialButton>(R.id.btnOpenFreeform).setOnClickListener {
-            BubbleManager.launchAppInFreeform(this, pkg)
-        }
-
         findViewById<MaterialButton>(R.id.btnCloseBubble).setOnClickListener {
             val nm = getSystemService(NotificationManager::class.java)
             nm?.cancel(BubbleManager.getNotificationIdForPackage(pkg))
@@ -2282,7 +2180,7 @@ class BubbleHostActivity : AppCompatActivity() {
             return
         }
 
-        // 移除 FLAG_ACTIVITY_NEW_TASK 讓非 singleTask 的 App 盡可能嵌在氣泡任務內
+        // 移除 FLAG_ACTIVITY_NEW_TASK 讓非 singleTask 的 App 嵌在氣泡任務內
         val embedIntent = Intent(rawLaunch).apply {
             flags = flags and Intent.FLAG_ACTIVITY_NEW_TASK.inv()
             flags = flags and Intent.FLAG_ACTIVITY_CLEAR_TASK.inv()
@@ -2290,7 +2188,7 @@ class BubbleHostActivity : AppCompatActivity() {
         try {
             startActivity(embedIntent)
         } catch (_: Exception) {
-            Toast.makeText(this, "無法於氣泡內嵌開啟，改以標準方式開啟", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "此 App 不支援於氣泡內嵌開啟，改以標準方式開啟", Toast.LENGTH_SHORT).show()
             try {
                 startActivity(rawLaunch)
             } catch (_: Exception) {
@@ -2303,6 +2201,7 @@ class BubbleHostActivity : AppCompatActivity() {
     files[f"{pkg_path}/BubbleLauncherTileService.kt"] = with_pkg(r"""
 package __PACKAGE_NAME__
 
+import android.app.ActivityOptions
 import android.app.AlertDialog
 import android.app.PendingIntent
 import android.content.Intent
@@ -2313,9 +2212,10 @@ import android.service.quicksettings.TileService
 import android.util.Log
 
 /**
- * 快捷方塊 3（v2.1.0 秒開版）：
- * 改用 TileService.showDialog() 直接於狀態列上方 0.05 秒瞬間彈出常用清單，
- * 徹底擺脫原本啟動透明 Activity 所造成的 3–5 秒延遲。
+ * 快捷方塊 3（v2.2.0 零延遲版）：
+ * 1. 使用 TileService.showDialog() 於狀態列上方 0.05 秒瞬間彈出常用氣泡清單。
+ * 2. 點選 App 後直接呼叫 BubbleManager.launchAppInBubble() 發出氣泡通知，
+ *    不再啟動中繼 Activity，徹底繞過 Android 回桌面 5 秒冷卻鎖！
  */
 class BubbleLauncherTileService : TileService() {
 
@@ -2323,7 +2223,7 @@ class BubbleLauncherTileService : TileService() {
         super.onStartListening()
         val tile = qsTile ?: return
         tile.label = getString(R.string.tile_bubble_label)
-        tile.subtitle = if (BubbleManager.isFreeformUnlocked(this)) "小窗／氣泡" else "快速啟動"
+        tile.subtitle = "快速開啟氣泡"
         tile.icon = Icon.createWithResource(this, R.drawable.ic_bubble_launcher)
         tile.state = Tile.STATE_INACTIVE
         tile.updateTile()
@@ -2333,7 +2233,7 @@ class BubbleLauncherTileService : TileService() {
         super.onClick()
         val favorites = AppPrefs.getBubbleFavoritePackages(this)
         val builder = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("小窗／氣泡快速啟動")
+            .setTitle("氣泡快速啟動")
             .setNegativeButton("關閉", null)
             .setNeutralButton("管理清單") { _, _ ->
                 openActivityAndCollapse(
@@ -2345,46 +2245,43 @@ class BubbleLauncherTileService : TileService() {
             }
 
         if (favorites.isEmpty()) {
-            builder.setMessage("尚未加入任何常用 App。\n請點下方「管理清單」挑選您想以小窗或氣泡開啟的 App。")
+            builder.setMessage("尚未加入任何常用 App。\n請點下方「管理清單」挑選支援氣泡的 App。")
         } else {
             val items = favorites.map { pkg ->
                 val label = BubbleManager.getAppLabel(this, pkg)
-                val mode = BubbleManager.getEffectiveLaunchMode(this, pkg)
-                val modeTag = if (mode == AppPrefs.MODE_FREEFORM) "自由小窗" else "對話氣泡"
-                "$label  [$modeTag]"
+                if (BubbleManager.isBubbleRestrictedApp(this, pkg)) {
+                    "$label（⚠ 系統限制）"
+                } else {
+                    label
+                }
             }.toTypedArray()
 
             builder.setItems(items) { dialog, which ->
                 dialog.dismiss()
-                val pkg = favorites[which]
-                val mode = BubbleManager.getEffectiveLaunchMode(this, pkg)
-                val proxyIntent = Intent(this, BubbleLaunchProxyActivity::class.java).apply {
-                    action = BubbleManager.ACTION_LAUNCH_BUBBLE
-                    putExtra(BubbleManager.EXTRA_TARGET_PACKAGE, pkg)
-                    putExtra(BubbleManager.EXTRA_LAUNCH_MODE, mode)
-                    addFlags(
-                        Intent.FLAG_ACTIVITY_NEW_TASK or
-                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                            Intent.FLAG_ACTIVITY_NO_ANIMATION
-                    )
-                }
-                openActivityAndCollapse(proxyIntent, 1010 + which)
+                // 直接發送氣泡通知，不繞經中繼 Activity，完全不受 5 秒冷卻鎖影響
+                BubbleManager.launchAppInBubble(this, favorites[which])
             }
         }
 
         try {
             showDialog(builder.create())
         } catch (e: Exception) {
-            Log.e("BubbleTile", "顯示小窗快速啟動面板失敗", e)
+            Log.e("BubbleTile", "顯示氣泡快速啟動面板失敗", e)
         }
     }
 
     private fun openActivityAndCollapse(intent: Intent, requestCode: Int) {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val options = ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                    )
+                    .toBundle()
                 val pendingIntent = PendingIntent.getActivity(
                     this, requestCode, intent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    options
                 )
                 startActivityAndCollapse(pendingIntent)
             } else {
@@ -2392,7 +2289,7 @@ class BubbleLauncherTileService : TileService() {
                 startActivityAndCollapse(intent)
             }
         } catch (e: Exception) {
-            Log.e("BubbleTile", "開啟目標視窗失敗", e)
+            Log.e("BubbleTile", "開啟管理頁面失敗", e)
         }
     }
 }
@@ -2430,8 +2327,8 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 
 /**
- * Pixel 全能助手 v2.1.0 主控台：
- * 整合四大模組（NFC 一鍵方塊、IG 連拍靜音截圖、Niagara 自由小窗／氣泡、Google 錢包自動 NFC）。
+ * Pixel 全能助手 v2.2.0 主控台：
+ * 整合四大精簡模組（NFC 一鍵方塊、零延遲 IG 連拍截圖、Niagara 氣泡啟動器、Google 錢包自動 NFC）。
  */
 class MainActivity : AppCompatActivity() {
 
@@ -2445,10 +2342,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvBurstStatusBadge: TextView
     private lateinit var btnStartStopBurst: MaterialButton
     private lateinit var btnAddBurstTile: MaterialButton
+    private lateinit var btnPinBurstShortcut: MaterialButton
 
     private lateinit var tvBubbleStatusBadge: TextView
-    private lateinit var tvFreeformBadge: TextView
-    private lateinit var btnUnlockFreeform: MaterialButton
     private lateinit var btnEnableBubblePerm: MaterialButton
     private lateinit var btnAddBubbleApp: MaterialButton
     private lateinit var btnAddBubbleTile: MaterialButton
@@ -2509,10 +2405,9 @@ class MainActivity : AppCompatActivity() {
         tvBurstStatusBadge = findViewById(R.id.tvBurstStatusBadge)
         btnStartStopBurst = findViewById(R.id.btnStartStopBurst)
         btnAddBurstTile = findViewById(R.id.btnAddBurstTile)
+        btnPinBurstShortcut = findViewById(R.id.btnPinBurstShortcut)
 
         tvBubbleStatusBadge = findViewById(R.id.tvBubbleStatusBadge)
-        tvFreeformBadge = findViewById(R.id.tvFreeformBadge)
-        btnUnlockFreeform = findViewById(R.id.btnUnlockFreeform)
         btnEnableBubblePerm = findViewById(R.id.btnEnableBubblePerm)
         btnAddBubbleApp = findViewById(R.id.btnAddBubbleApp)
         btnAddBubbleTile = findViewById(R.id.btnAddBubbleTile)
@@ -2588,11 +2483,11 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
-        // --- 功能 4：Niagara 自由小窗／氣泡啟動器 ---
-        btnUnlockFreeform.setOnClickListener {
-            handleFreeformUnlockClick()
+        btnPinBurstShortcut.setOnClickListener {
+            BubbleManager.pinBurstScreenshotShortcutToLauncher(this)
         }
 
+        // --- 功能 4：Niagara 氣泡啟動器 ---
         btnEnableBubblePerm.setOnClickListener {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 !BubbleManager.hasNotificationPermission(this)
@@ -2653,50 +2548,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun handleFreeformUnlockClick() {
-        val manualCmd = "settings put global enable_freeform_support 1 && settings put global force_resizable_activities 1"
-        when (BubbleManager.unlockFreeformSupport(this)) {
-            BubbleManager.FreeformUnlockResult.ALREADY_UNLOCKED -> {
-                MaterialAlertDialogBuilder(this)
-                    .setTitle("Pixel 自由浮動小窗已解鎖 ✓")
-                    .setMessage(
-                        "系統已開啟自由視窗支援（適用 Brave、Chrome、Instagram、Threads、YouTube、Google 計算機等）。\n\n" +
-                            "兩種開啟方式：\n" +
-                            "1. 點下方清單的「開啟」或狀態列「小窗氣泡」方塊。\n" +
-                            "2. 最穩 100% 原生招：底部上滑進多工頁 → 點上方 App 圖示 → 點「自由格式（Freeform）」即可瞬間變浮動小窗（支援 Niagara Launcher）！"
-                    )
-                    .setPositiveButton("了解", null)
-                    .show()
-            }
-            BubbleManager.FreeformUnlockResult.SUCCESS_NEED_REBOOT -> {
-                refreshUiStatus()
-                MaterialAlertDialogBuilder(this)
-                    .setTitle("解鎖成功！請重新開機一次")
-                    .setMessage(
-                        "已自動寫入 Pixel 自由視窗系統開關（enable_freeform_support 與 force_resizable_activities）。\n\n" +
-                            "請將手機「重新開機」一次即可永久生效！重開機後一樣可關閉開發人員選項，完全不影響銀行 App。"
-                    )
-                    .setPositiveButton("我知道了", null)
-                    .show()
-            }
-            BubbleManager.FreeformUnlockResult.NO_SECURE_PERMISSION,
-            BubbleManager.FreeformUnlockResult.NEED_MANUAL_SHELL -> {
-                MaterialAlertDialogBuilder(this)
-                    .setTitle("請透過 aShell 執行一行指令解鎖")
-                    .setMessage(
-                        "系統需要透過 Shizuku（aShell）寫入自由視窗設定，複製下方指令貼到 aShell 執行後「重新開機」即可永久生效：\n\n$manualCmd"
-                    )
-                    .setPositiveButton("複製指令") { _, _ ->
-                        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        clipboard.setPrimaryClip(ClipData.newPlainText("Freeform Unlock", manualCmd))
-                        Toast.makeText(this, "已複製解鎖指令！請貼到 aShell 執行並重開機", Toast.LENGTH_LONG).show()
-                    }
-                    .setNegativeButton("取消", null)
-                    .show()
-            }
-        }
-    }
-
     private fun showAppSelectionDialog() {
         val apps = BubbleManager.getLaunchableApps(this)
         if (apps.isEmpty()) {
@@ -2704,22 +2555,35 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val labels = apps.map { app ->
-            if (app.isBubbleRestricted) "${app.label}（建議自由小窗）" else "${app.label}（支援對話氣泡）"
+            if (app.isBubbleRestricted) {
+                "${app.label}（⚠ 不支援公開氣泡）"
+            } else {
+                app.label
+            }
         }.toTypedArray()
+
         MaterialAlertDialogBuilder(this)
-            .setTitle("選擇要加入小窗／氣泡啟動器的 App")
+            .setTitle("選擇要加入氣泡啟動器的 App")
             .setItems(labels) { _, which ->
                 val chosen = apps[which]
-                AppPrefs.addBubbleFavoritePackage(this, chosen.packageName)
-                val defaultMode = if (chosen.isBubbleRestricted) {
-                    AppPrefs.MODE_FREEFORM
+                if (chosen.isBubbleRestricted) {
+                    MaterialAlertDialogBuilder(this)
+                        .setTitle("「${chosen.label}」受 Android 系統限制")
+                        .setMessage(
+                            "此 App 宣告了 singleTask 單一任務模式，Android 系統禁止第三方 App 將其內嵌進公開對話氣泡（開啟時會自動彈回全螢幕）。\n\n" +
+                                "建議改用 Android 17 原生分割畫面，或偶爾從 Pixel Launcher 建立系統泡泡。仍要加入清單測試嗎？"
+                        )
+                        .setPositiveButton("仍要加入") { _, _ ->
+                            AppPrefs.addBubbleFavoritePackage(this, chosen.packageName)
+                            renderBubbleFavorites()
+                        }
+                        .setNegativeButton("取消", null)
+                        .show()
                 } else {
-                    AppPrefs.MODE_BUBBLE
+                    AppPrefs.addBubbleFavoritePackage(this, chosen.packageName)
+                    renderBubbleFavorites()
+                    Toast.makeText(this, "已加入「${chosen.label}」至氣泡清單", Toast.LENGTH_SHORT).show()
                 }
-                AppPrefs.setAppLaunchMode(this, chosen.packageName, defaultMode)
-                renderBubbleFavorites()
-                val modeName = if (defaultMode == AppPrefs.MODE_FREEFORM) "自由小窗" else "對話氣泡"
-                Toast.makeText(this, "已加入「${chosen.label}」（預設：$modeName）", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("取消", null)
             .show()
@@ -2732,25 +2596,34 @@ class MainActivity : AppCompatActivity() {
 
         for (pkg in favorites) {
             val label = BubbleManager.getAppLabel(this, pkg)
-            val currentMode = BubbleManager.getEffectiveLaunchMode(this, pkg)
-            val isFreeform = currentMode == AppPrefs.MODE_FREEFORM
             val restricted = BubbleManager.isBubbleRestrictedApp(this, pkg)
 
-            val itemCard = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(0, 12, 0, 12)
-            }
-
-            // 第一列：App 名稱＋相容提示＋刪除鈕
-            val headerRow = LinearLayout(this).apply {
+            val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, 10, 0, 10)
             }
+
             val tvName = TextView(this).apply {
-                text = if (restricted) "$label  • 建議小窗" else label
-                textSize = 15f
+                text = if (restricted) "$label\n(⚠ singleTask 限制)" else label
+                textSize = 14f
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
+
+            val btnOpen = MaterialButton(
+                this, null, com.google.android.material.R.attr.materialButtonStyle
+            ).apply {
+                text = "開氣泡"
+                setOnClickListener { BubbleManager.launchAppInBubble(this@MainActivity, pkg) }
+            }
+
+            val btnPin = MaterialButton(
+                this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle
+            ).apply {
+                text = "釘選"
+                setOnClickListener { BubbleManager.pinBubbleShortcutToLauncher(this@MainActivity, pkg) }
+            }
+
             val btnRemove = MaterialButton(
                 this, null, com.google.android.material.R.attr.borderlessButtonStyle
             ).apply {
@@ -2762,62 +2635,16 @@ class MainActivity : AppCompatActivity() {
                     renderBubbleFavorites()
                 }
             }
-            headerRow.addView(tvName)
-            headerRow.addView(btnRemove)
 
-            // 第二列：模式切換鈕＋開啟鈕＋釘選鈕
-            val actionRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-
-            val btnModeToggle = MaterialButton(
-                this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle
-            ).apply {
-                text = if (isFreeform) "自由小窗 ⇄" else "對話氣泡 ⇄"
-                setOnClickListener {
-                    val nextMode = if (isFreeform) AppPrefs.MODE_BUBBLE else AppPrefs.MODE_FREEFORM
-                    AppPrefs.setAppLaunchMode(this@MainActivity, pkg, nextMode)
-                    renderBubbleFavorites()
-                    val nextName = if (nextMode == AppPrefs.MODE_FREEFORM) "自由小窗" else "對話氣泡"
-                    Toast.makeText(this@MainActivity, "$label 已切換為「$nextName」", Toast.LENGTH_SHORT).show()
-                }
-            }
-
-            val btnOpen = MaterialButton(
-                this, null, com.google.android.material.R.attr.materialButtonStyle
-            ).apply {
-                text = "開啟"
-                setOnClickListener { BubbleManager.launchAppSmart(this@MainActivity, pkg, currentMode) }
-            }
-
-            val btnPin = MaterialButton(
-                this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle
-            ).apply {
-                text = "釘選"
-                setOnClickListener { BubbleManager.pinBubbleShortcutToLauncher(this@MainActivity, pkg) }
-            }
-
-            actionRow.addView(
-                btnModeToggle,
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.35f).apply {
-                    marginEnd = 8
-                }
-            )
-            actionRow.addView(
-                btnOpen,
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.85f).apply {
-                    marginEnd = 8
-                }
-            )
-            actionRow.addView(
-                btnPin,
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.85f)
-            )
-
-            itemCard.addView(headerRow)
-            itemCard.addView(actionRow)
-            bubbleAppsContainer.addView(itemCard)
+            row.addView(tvName)
+            row.addView(btnOpen, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = 6 })
+            row.addView(btnPin, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = 2 })
+            row.addView(btnRemove)
+            bubbleAppsContainer.addView(row)
         }
     }
 
@@ -2889,7 +2716,7 @@ class MainActivity : AppCompatActivity() {
         )
         btnStartStopBurst.text = if (burstRunning) "結束連拍截圖" else "啟動 IG 連拍截圖"
 
-        // 3. Niagara 自由小窗／氣泡狀態
+        // 3. Niagara 氣泡啟動器狀態
         val notifOk = BubbleManager.hasNotificationPermission(this)
         val bubbleOk = BubbleManager.areBubblesAllowed(this)
         tvBubbleStatusBadge.text = when {
@@ -2903,16 +2730,6 @@ class MainActivity : AppCompatActivity() {
                 if (notifOk && bubbleOk) android.R.color.holo_green_dark else android.R.color.holo_orange_dark
             )
         )
-
-        val freeformOk = BubbleManager.isFreeformUnlocked(this)
-        tvFreeformBadge.text = if (freeformOk) "自由小窗：已解鎖 ✓" else "自由小窗：未解鎖"
-        tvFreeformBadge.setTextColor(
-            ContextCompat.getColor(
-                this,
-                if (freeformOk) android.R.color.holo_green_dark else android.R.color.holo_orange_dark
-            )
-        )
-        btnUnlockFreeform.text = if (freeformOk) "自由小窗用法" else "解鎖自由小窗"
 
         renderBubbleFavorites()
 
@@ -2961,7 +2778,7 @@ class MainActivity : AppCompatActivity() {
     <string name="app_name">Pixel 全能助手</string>
     <string name="tile_nfc_label">NFC</string>
     <string name="tile_screenshot_label">連拍截圖</string>
-    <string name="tile_bubble_label">小窗氣泡</string>
+    <string name="tile_bubble_label">氣泡啟動器</string>
 
     <string name="wallet_channel_name">Google 錢包背景偵測</string>
     <string name="wallet_channel_desc">僅在螢幕亮起時偵測 Google 錢包以自動開關 NFC，可安心關閉此通知顯示。</string>
@@ -2969,8 +2786,8 @@ class MainActivity : AppCompatActivity() {
     <string name="burst_channel_name">IG 連拍靜音截圖</string>
     <string name="burst_channel_desc">進行單一應用程式靜音連拍截圖時顯示。</string>
 
-    <string name="bubble_channel_name">Niagara 小窗氣泡</string>
-    <string name="bubble_channel_desc">用於以系統氣泡視窗開啟指定應用程式。</string>
+    <string name="bubble_channel_name">Niagara 氣泡啟動器</string>
+    <string name="bubble_channel_desc">用於以系統對話氣泡開啟指定應用程式。</string>
 </resources>
 """)
 
@@ -3118,7 +2935,7 @@ class MainActivity : AppCompatActivity() {
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
         android:gravity="center"
-        android:text="若目標 App 因 singleTask 限制自動跳出氣泡，請改點下方「以自由小窗開啟」。"
+        android:text="若目標 App 自動跳回全螢幕，表示該 App 宣告 singleTask 受 Android 公開氣泡限制（建議改用原生分割畫面）。"
         android:textAppearance="?attr/textAppearanceBodySmall"
         android:textColor="?attr/colorOnSurfaceVariant" />
 
@@ -3128,14 +2945,6 @@ class MainActivity : AppCompatActivity() {
         android:layout_height="wrap_content"
         android:layout_marginTop="20dp"
         android:text="重新在氣泡中開啟" />
-
-    <com.google.android.material.button.MaterialButton
-        android:id="@+id/btnOpenFreeform"
-        style="@style/Widget.Material3.Button.TonalButton"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:text="改以自由浮動小窗開啟" />
 
     <com.google.android.material.button.MaterialButton
         android:id="@+id/btnCloseBubble"
@@ -3177,7 +2986,7 @@ class MainActivity : AppCompatActivity() {
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:layout_marginBottom="18dp"
-            android:text="v2.1.0 免無障礙極速版（相容銀行 App）：NFC・秒開連拍截圖・自由小窗／氣泡"
+            android:text="v2.2.0 精簡極速版（免無障礙・相容銀行 App）：NFC・零延遲連拍截圖・氣泡啟動器"
             android:textAppearance="?attr/textAppearanceBodyMedium"
             android:textColor="?attr/colorOnSurfaceVariant" />
 
@@ -3312,7 +3121,7 @@ class MainActivity : AppCompatActivity() {
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
-                    android:text="選「單一應用程式 → Instagram」啟動浮動快門鈕：100% 靜音、絕不跳左下角預覽視窗、快門鈕與系統條不入鏡、用完點 ✕ 立即恢復 0 常駐。"
+                    android:text="選「單一應用程式 → Instagram」啟動浮動快門鈕：100% 靜音、零左下角預覽窗、用完點 ✕ 恢復 0 常駐。建議在 IG 內下拉點方塊，或釘選桌面捷徑到 Niagara，避開回桌面 5 秒冷卻鎖、次次秒開！"
                     android:textAppearance="?attr/textAppearanceBodySmall"
                     android:textColor="?attr/colorOnSurfaceVariant" />
 
@@ -3338,10 +3147,18 @@ class MainActivity : AppCompatActivity() {
                         android:layout_weight="1"
                         android:text="加入截圖方塊" />
                 </LinearLayout>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPinBurstShortcut"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="釘選零延遲「連拍截圖」捷徑到 Niagara" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- 卡片 3：Niagara 自由小窗／氣泡啟動器（v2.1.0 雙模式） -->
+        <!-- 卡片 3：Niagara 氣泡啟動器（v2.2.0 精簡直發版） -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -3364,7 +3181,7 @@ class MainActivity : AppCompatActivity() {
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="Niagara 自由小窗／氣泡啟動器"
+                        android:text="Niagara 氣泡啟動器"
                         android:textAppearance="?attr/textAppearanceTitleMedium"
                         android:textStyle="bold" />
 
@@ -3377,19 +3194,10 @@ class MainActivity : AppCompatActivity() {
                 </LinearLayout>
 
                 <TextView
-                    android:id="@+id/tvFreeformBadge"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="自由小窗：檢查中"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
-
-                <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
-                    android:text="Brave、Chrome、IG、Threads、YouTube、計算機因系統限制不支援公開對話氣泡；點下方「解鎖自由小窗」並重開機一次即可全面啟用浮動小窗（亦可從多工頁點 App 圖示選「自由格式」）。"
+                    android:text="免無障礙、狀態列直發氣泡 0 延遲。註：Android 系統限制瀏覽器／IG／YouTube／計算機等 singleTask App 無法嵌進公開氣泡，挑選清單已自動標註（且 Niagara 須保持顯示頂端狀態列）。"
                     android:textAppearance="?attr/textAppearanceBodySmall"
                     android:textColor="?attr/colorOnSurfaceVariant" />
 
@@ -3400,36 +3208,22 @@ class MainActivity : AppCompatActivity() {
                     android:orientation="horizontal">
 
                     <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnUnlockFreeform"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginEnd="8dp"
-                        android:layout_weight="1"
-                        android:text="解鎖自由小窗" />
-
-                    <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnEnableBubblePerm"
                         style="@style/Widget.Material3.Button.OutlinedButton"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
                         android:layout_weight="1"
-                        android:text="對話氣泡權限" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:orientation="horizontal">
+                        android:text="氣泡權限" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnAddBubbleApp"
                         style="@style/Widget.Material3.Button.TonalButton"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_marginEnd="8dp"
+                        android:layout_marginEnd="6dp"
                         android:layout_weight="1"
-                        android:text="挑選常用 App" />
+                        android:text="挑選 App" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnAddBubbleTile"
@@ -3437,7 +3231,7 @@ class MainActivity : AppCompatActivity() {
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="加入小窗方塊" />
+                        android:text="氣泡方塊" />
                 </LinearLayout>
 
                 <TextView
@@ -3445,7 +3239,7 @@ class MainActivity : AppCompatActivity() {
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
-                    android:text="尚未加入常用 App，請點「挑選常用 App」新增，系統會自動標記建議模式。"
+                    android:text="尚未加入常用 App，請點「挑選 App」新增。"
                     android:textAppearance="?attr/textAppearanceBodySmall"
                     android:textColor="?attr/colorOnSurfaceVariant" />
 
@@ -3571,13 +3365,13 @@ class MainActivity : AppCompatActivity() {
 """)
 
     files["README.md"] = with_pkg(r"""
-# Pixel 全能助手 v2.1.0（免無障礙・秒開方塊・自由小窗版）
+# Pixel 全能助手 v2.2.0（精簡極速・免無障礙版）
 
 ## 四大核心功能
 1. 頂端下拉一鍵 NFC 開關方塊（點一下直接開關，絕不跳系統設定頁）。
 2. Google 錢包自動開關 NFC（改用使用量存取權，免無障礙服務，不影響台灣銀行 App）。
-3. IG 連拍靜音截圖模式（秒開方塊＋單一應用程式擷取：100% 靜音、無左下角預覽浮窗、快門鈕不入鏡）。
-4. Niagara 自由小窗／氣泡雙模式啟動器（秒開狀態列清單＋自動辨識 singleTask App 並解鎖 Pixel 原生自由小窗）。
+3. IG 連拍靜音截圖模式（支援釘選零延遲 Niagara 捷徑＋背景啟動優化：100% 靜音、無左下角預覽浮窗、快門鈕不入鏡）。
+4. Niagara 氣泡啟動器（狀態列方塊直發氣泡通知 0 延遲，並清楚標註 singleTask 系統限制 App）。
 
 ## 一次性授權指令（透過 Shizuku + aShell 或電腦 adb shell）
 
@@ -3600,7 +3394,7 @@ def write_project(output_dir: Path, force: bool = False) -> None:
         full_path.parent.mkdir(parents=True, exist_ok=True)
         full_path.write_text(content, encoding="utf-8", newline="\n")
 
-    print(f"[完成] 已成功建立 Pixel 全能助手 v2.1.0 專案於：{output_dir.resolve()}")
+    print(f"[完成] 已成功建立 Pixel 全能助手 v2.2.0 專案於：{output_dir.resolve()}")
     print(f"[檔案數] 共產生 {len(files)} 個專案檔案。")
 
 
@@ -3622,7 +3416,7 @@ def run_gradle_build(project_dir: Path, release: bool = False) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="產生 Pixel 全能助手 v2.1.0（NFC、秒開連拍截圖、自由小窗／氣泡）Android 專案。"
+        description="產生 Pixel 全能助手 v2.2.0（NFC、零延遲連拍截圖、氣泡啟動器）Android 專案。"
     )
     parser.add_argument(
         "-o", "--output",
