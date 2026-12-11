@@ -2565,7 +2565,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             val btnOpen = MaterialButton(
-                this, null, com.google.android.material.R.attr.materialButtonTonalStyle
+                this, null, com.google.android.material.R.attr.materialButtonStyle
             ).apply {
                 text = "開氣泡"
                 setOnClickListener { BubbleManager.launchAppInBubble(this@MainActivity, pkg) }
