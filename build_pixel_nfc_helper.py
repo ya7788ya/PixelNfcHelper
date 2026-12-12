@@ -1,25 +1,23 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Pixel 11 Pro (Android 17) 全能助手 — 完整 Android 專案產生器 (v2.3.0)
+Pixel 11 Pro (Android 17) 全能助手 — 完整 Android 專案產生器 (v2.4.0)
 ================================================================================
-v2.3.0 穩定修復版（針對實測 4 大問題全面根治）：
-1. 修復 IG 連拍截圖狀態列方塊點了不啟動：
-   - 移除 Android 15/16/17 與 TileService.startActivityAndCollapse() 衝突的
-     PendingIntent ActivityOptions 參數，改回官方標準 4 參數 PendingIntent。
-   - 補上 ScreenshotProjectionActivity.onNewIntent() 與首幀繪製後啟動授權框，
-     防止舊實例卡住或系統忽略授權視窗。
-2. 修復多工頁 App 圖示下拉選單卡住收不回去：
-   - 內建偵測與「一鍵還原 v2.1 自由小窗殘留旗標（enable_freeform_support 與
-     force_resizable_activities 歸零）」，並附一鍵開啟「Pixel 啟動器」強制停止。
-3. 修復 NFC 狀態列方塊不會即時更新：
-   - 將 NfcAdapter.ACTION_ADAPTER_STATE_CHANGED 廣播改以 RECEIVER_EXPORTED 註冊
-     （因 NFC 服務隸屬 com.android.nfc UID 1027，先前 NOT_EXPORTED 會漏收廣播）。
-   - 加入「即時記憶體直推更新 ＋ 背景服務廣播同步 ＋ 硬體切換後延遲複查」，
-     讓下拉狀態列開著時也能在 0.1 秒內精準反映開關狀態。
-4. 新增「螢幕鎖定雙擊電源鍵開 Google 錢包時先保持關閉 NFC，解鎖後才自動開啟」：
-   - 整合 KeyguardManager 與 ACTION_USER_PRESENT，鎖屏查看錢包時保證 NFC 關閉；
-     一旦指紋／臉部／密碼解鎖成功且仍停留在錢包畫面，立即自動開啟 NFC！
+v2.4.0 免確認直啟連拍＆通用化升級版：
+1. IG 連拍靜音截圖新增「免確認直啟模式（PROJECT_MEDIA）」：
+   - 若使用者透過 Shizuku/aShell 授予 `appops set com.pixel.nfchelper PROJECT_MEDIA allow`，
+     點擊「連拍截圖」狀態列方塊或桌面捷徑即可跳過系統選擇確認視窗、直接啟動連拍！
+   - 新增「啟動時自動開啟 Instagram」開關（直接恢復現有 IG 畫面、不重置限動）。
+   - 新增「快門瞬隱技術」（全螢幕直啟模式下拍攝瞬間隱藏浮動鈕 80ms，確保 100% 不入鏡）。
+   - 新增「自動裁切頂端狀態列與底部系統條」開關，讓全螢幕直啟截圖同樣乾淨俐落。
+   - 若尚未授權 PROJECT_MEDIA 或關閉直啟開關，自動無縫維持原本「單一應用程式擷取」模式。
+2. 全面通用化命名：
+   - 「Niagara 氣泡啟動器」正式更名為「氣泡啟動器」。
+   - 「釘選捷徑到 Niagara」全面改名為「釘選捷徑到桌面」。
+3. 完善氣泡相容性限制標註與說明：
+   - 加入 Microsoft Authenticator（com.azure.authenticator）等驗證器 App 標註。
+   - 說明 4 大 Android 系統限制原因（singleTask 獨立任務、跳板頁硬塞 NEW_TASK、
+     宣告 resizeableActivity="false" 禁止多視窗縮放、獨立安全驗證／生物辨識介面）。
 """
 
 import argparse
@@ -104,8 +102,8 @@ android {
         minSdk = 31
         targetSdk = 35
         // 支援透過 Gradle 參數動態注入版本號（供 GitHub Releases 自動化使用）
-        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 6
-        versionName = (project.findProperty("versionName") as String?) ?: "2.3.0"
+        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 7
+        versionName = (project.findProperty("versionName") as String?) ?: "2.4.0"
     }
 
     val keystoreFilePath = System.getenv("KEYSTORE_FILE")
@@ -190,12 +188,12 @@ dependencies {
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
-    <!-- 功能 3：IG 連拍靜音截圖（單一應用程式擷取＋迷你快門懸浮鈕） -->
+    <!-- 功能 3：IG 連拍靜音截圖（支援單一應用程式擷取＆免確認直啟模式） -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.VIBRATE" />
 
-    <!-- 功能 4：Niagara 氣泡啟動器 -->
+    <!-- 功能 4：氣泡啟動器 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"
@@ -224,7 +222,7 @@ dependencies {
             </intent-filter>
         </activity>
 
-        <!-- 功能 3：極速授權代理視窗（支援從狀態列方塊與 Niagara 零延遲桌面捷徑啟動） -->
+        <!-- 功能 3：極速授權代理視窗（支援從狀態列方塊與桌面捷徑啟動） -->
         <activity
             android:name=".ScreenshotProjectionActivity"
             android:excludeFromRecents="true"
@@ -238,7 +236,7 @@ dependencies {
             </intent-filter>
         </activity>
 
-        <!-- 功能 4：極速氣泡啟動代理（供 Niagara 桌面捷徑秒開） -->
+        <!-- 功能 4：極速氣泡啟動代理（供桌面捷徑秒開） -->
         <activity
             android:name=".BubbleLaunchProxyActivity"
             android:excludeFromRecents="true"
@@ -285,7 +283,7 @@ dependencies {
             </intent-filter>
         </service>
 
-        <!-- 快捷方塊 3：氣泡快速啟動（原生 showDialog 直發氣泡通知，0 延遲） -->
+        <!-- 快捷方塊 3：氣泡啟動器（原生 showDialog 直發氣泡通知，0 延遲） -->
         <service
             android:name=".BubbleLauncherTileService"
             android:exported="true"
@@ -362,7 +360,7 @@ import android.content.Context
 import android.content.SharedPreferences
 
 /**
- * 集中管理偏好設定：涵蓋 Google 錢包自動化（含鎖屏防護）與氣泡常用 App 清單。
+ * 集中管理偏好設定：涵蓋 Google 錢包自動化、IG 連拍截圖直啟選項與氣泡常用 App 清單。
  */
 object AppPrefs {
     private const val PREF_NAME = "pixel_nfc_helper_prefs"
@@ -372,6 +370,11 @@ object AppPrefs {
     private const val KEY_OFF_ON_SCREEN_OFF = "off_on_screen_off"
     private const val KEY_EXIT_DELAY_MS = "exit_delay_ms"
     private const val KEY_BUBBLE_FAVORITE_PKGS = "bubble_favorite_pkgs"
+
+    // v2.4.0 IG 連拍截圖進階設定
+    private const val KEY_BURST_SKIP_CONSENT = "burst_skip_consent_enabled"
+    private const val KEY_BURST_AUTO_OPEN_IG = "burst_auto_open_ig"
+    private const val KEY_BURST_CROP_SYSTEM_BARS = "burst_crop_system_bars"
 
     private fun prefs(context: Context): SharedPreferences =
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
@@ -410,6 +413,30 @@ object AppPrefs {
 
     fun setExitDelayMs(context: Context, delayMs: Long) {
         prefs(context).edit().putLong(KEY_EXIT_DELAY_MS, delayMs).apply()
+    }
+
+    /** 已授與 PROJECT_MEDIA 時，點連拍截圖直接免確認啟動（預設開啟） */
+    fun isBurstSkipConsentEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_BURST_SKIP_CONSENT, true)
+
+    fun setBurstSkipConsentEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_BURST_SKIP_CONSENT, enabled).apply()
+    }
+
+    /** 免確認直啟連拍時，自動開啟／切回 Instagram（預設開啟） */
+    fun isBurstAutoOpenIg(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_BURST_AUTO_OPEN_IG, true)
+
+    fun setBurstAutoOpenIg(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_BURST_AUTO_OPEN_IG, enabled).apply()
+    }
+
+    /** 免確認直啟（全螢幕）截圖時，自動裁切掉頂端狀態列與底部小白條（預設開啟） */
+    fun isBurstCropSystemBars(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_BURST_CROP_SYSTEM_BARS, true)
+
+    fun setBurstCropSystemBars(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_BURST_CROP_SYSTEM_BARS, enabled).apply()
     }
 
     /** 取得使用者收藏的「氣泡常用 App」套件名稱清單 */
@@ -451,7 +478,7 @@ import android.os.Looper
 import android.util.Log
 
 /**
- * 核心 NFC 控制器（v2.3.0 即時同步強化版）：
+ * 核心 NFC 控制器（即時同步強化版）：
  * - 透過一次性授權的 WRITE_SECURE_SETTINGS 直接開關硬體 NFC，絕不跳系統設定頁。
  * - 每次切換後立刻推送狀態給正在顯示中的狀態列方塊，並於 +350ms、+900ms 補發
  *   requestTileUpdate，確保非同步硬體切換完成後狀態列圖示 100% 精準同步。
@@ -510,9 +537,7 @@ object NfcController {
             }
 
             if (result) {
-                // 1. 立即同步正在展開中的快捷方塊顯示預期狀態
                 NfcQuickTileService.syncTileNow(appCtx, enable)
-                // 2. NFC 硬體切換為非同步（約需 150~400ms），延遲複查確保真實硬體狀態同步
                 mainHandler.postDelayed({
                     NfcQuickTileService.syncTileFromHardware(appCtx)
                 }, 350L)
@@ -565,11 +590,10 @@ import androidx.core.content.ContextCompat
 import java.lang.ref.WeakReference
 
 /**
- * 快捷方塊 1（v2.3.0 即時同步修復版）：
- * - 修正先前使用 RECEIVER_NOT_EXPORTED 導致漏收 com.android.nfc（UID 1027）
- *   廣播的問題，改採 RECEIVER_EXPORTED 接收 ACTION_ADAPTER_STATE_CHANGED。
+ * 快捷方塊 1（即時同步版）：
+ * - 透過 RECEIVER_EXPORTED 接收 com.android.nfc（UID 1027）的狀態廣播。
  * - 搭配活躍實例直推更新與硬體複查，不論下拉選單原本是開著或收著，
- *   NFC 開關狀態都能於 0.1 秒內精準亮滅。
+ *   NFC 開關狀態都能即時精準亮滅。
  */
 class NfcQuickTileService : TileService() {
 
@@ -589,7 +613,6 @@ class NfcQuickTileService : TileService() {
             }
         }
 
-        /** 立即推送預期狀態到正在顯示中的方塊，並通知 SystemUI 刷新快取 */
         fun syncTileNow(context: Context, isEnabled: Boolean, transitionText: String? = null) {
             mainHandler.post {
                 activeTileRef?.get()?.updateTileUi(isEnabled, transitionText)
@@ -597,7 +620,6 @@ class NfcQuickTileService : TileService() {
             }
         }
 
-        /** 直接讀取真實硬體 NFC 狀態並刷新方塊 */
         fun syncTileFromHardware(context: Context) {
             val enabled = NfcController.isNfcEnabled(context)
             mainHandler.post {
@@ -631,7 +653,6 @@ class NfcQuickTileService : TileService() {
         activeTileRef = WeakReference(this)
         if (!receiverRegistered) {
             val filter = IntentFilter(NfcAdapter.ACTION_ADAPTER_STATE_CHANGED)
-            // 重要：ACTION_ADAPTER_STATE_CHANGED 由 com.android.nfc 跨程序發送，必須用 RECEIVER_EXPORTED
             ContextCompat.registerReceiver(
                 this,
                 nfcStateReceiver,
@@ -734,15 +755,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 
 /**
- * 功能 2（v2.3.0 鎖屏防護＋方塊即時同步版）：
+ * 功能 2（鎖屏防護＋方塊即時同步版）：
  * Google 錢包自動開關 NFC 監測服務（徹底免無障礙，台灣銀行 App 100% 相容）。
- *
- * v2.3.0 核心升級：
- * 1. 螢幕鎖定狀態（KeyguardManager.isKeyguardLocked == true）下雙擊電源鍵開啟
- *    Google 錢包時，先保持關閉 NFC；待使用者透過指紋／臉部／密碼解鎖（ACTION_USER_PRESENT）
- *    且確認畫面仍停留在 Google 錢包時，立即自動開啟 NFC！
- * 2. 同步監聽 NfcAdapter.ACTION_ADAPTER_STATE_CHANGED（RECEIVER_EXPORTED），
- *    任何時刻 NFC 真實硬體狀態改變都會立刻同步更新狀態列快捷方塊。
  */
 class WalletMonitorService : Service() {
 
@@ -756,13 +770,11 @@ class WalletMonitorService : Service() {
         var isRunning: Boolean = false
             private set
 
-        /** 觸發自動開啟 NFC 的錢包套件名稱 */
         private val WALLET_PACKAGES = setOf(
             "com.google.android.apps.walletnfcrel",
             "com.google.android.apps.nbu.paisa.user"
         )
 
-        /** 結帳或驗證期間可能短暫覆蓋於上方的系統套件（不視為離開 Google 錢包） */
         private val TRANSIENT_IGNORED_PACKAGES = setOf(
             "com.android.systemui",
             "com.google.android.gms",
@@ -826,11 +838,7 @@ class WalletMonitorService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var isScreenInteractive = true
-
-    /** Google 錢包目前是否位於前景（含鎖屏狀態下雙擊電源鍵叫出的錢包） */
     private var walletVisibleInForeground = false
-
-    /** 是否已進入「已解鎖且位於錢包內」的 NFC 開啟階段 */
     private var isWalletNfcActive = false
     private var nfcTurnedOnByService = false
     private var lastEventTimestamp = 0L
@@ -892,8 +900,6 @@ class WalletMonitorService : Service() {
                     handler.post(pollRunnable)
                 }
                 Intent.ACTION_USER_PRESENT -> {
-                    // 解鎖完成的瞬間：稍等 120ms 讓目標畫面事件寫入 UsageEvents，
-                    // 若仍停留在 Google 錢包則立刻開啟 NFC；若解鎖直達桌面則維持關閉。
                     isScreenInteractive = true
                     handler.removeCallbacks(unlockCheckRunnable)
                     handler.postDelayed(unlockCheckRunnable, 120L)
@@ -901,7 +907,6 @@ class WalletMonitorService : Service() {
                     handler.postDelayed(pollRunnable, POLL_INTERVAL_MS)
                 }
                 NfcAdapter.ACTION_ADAPTER_STATE_CHANGED -> {
-                    // 任何來源造成 NFC 硬體切換完成，立即同步狀態列方塊
                     val state = intent.getIntExtra(
                         NfcAdapter.EXTRA_ADAPTER_STATE,
                         NfcAdapter.STATE_OFF
@@ -1013,7 +1018,6 @@ class WalletMonitorService : Service() {
                 }
                 UsageEvents.Event.ACTIVITY_STOPPED -> {
                     if (event.timeStamp >= newestTs) newestTs = event.timeStamp
-                    // 在鎖定畫面退掉 Google 錢包回到鎖定畫面時，立即清除錢包前景標記
                     if (pkg in WALLET_PACKAGES && locked) {
                         walletVisibleInForeground = false
                     }
@@ -1031,18 +1035,15 @@ class WalletMonitorService : Service() {
     private fun evaluateWalletNfcState(locked: Boolean) {
         val requireUnlock = AppPrefs.isRequireUnlockForWallet(this)
 
-        // 情境 1：螢幕仍在鎖定狀態且已啟用「鎖屏先關閉 NFC，解鎖後再自動開啟」
         if (requireUnlock && locked) {
             handler.removeCallbacks(exitWalletRunnable)
             isWalletNfcActive = false
-            // 若在鎖屏雙擊開啟 Google 錢包時 NFC 原本處於開啟狀態，先將其關閉待解鎖後再開啟
             if (walletVisibleInForeground && NfcController.isNfcEnabled(this)) {
                 NfcController.setNfcEnabled(this, false)
             }
             return
         }
 
-        // 情境 2：已解鎖（或不限制鎖屏）且 Google 錢包位於前景 -> 立即自動開啟 NFC
         if (walletVisibleInForeground) {
             handler.removeCallbacks(exitWalletRunnable)
             if (!isWalletNfcActive) {
@@ -1056,7 +1057,6 @@ class WalletMonitorService : Service() {
             return
         }
 
-        // 情境 3：已離開 Google 錢包 -> 依使用者設定之防抖延遲自動關閉 NFC
         if (isWalletNfcActive) {
             isWalletNfcActive = false
             handler.removeCallbacks(exitWalletRunnable)
@@ -1125,7 +1125,7 @@ class BootReceiver : BroadcastReceiver() {
 }
 """)
 
-    # 3.6 功能 3：IG 連拍靜音截圖（ScreenshotProjectionActivity, BurstScreenshotService, BurstScreenshotTileService）
+    # 3.6 功能 3：IG 連拍靜音截圖（v2.4.0 支援免確認直啟＋快門瞬隱＋自動裁切＋自動開 IG）
     files[f"{pkg_path}/ScreenshotProjectionActivity.kt"] = with_pkg(r"""
 package __PACKAGE_NAME__
 
@@ -1145,10 +1145,11 @@ import android.widget.Toast
 import androidx.core.content.ContextCompat
 
 /**
- * 功能 3 極速授權代理視窗（v2.3.0 修復版）：
- * - 透過 window.decorView.post 在首幀附著後立刻啟動 MediaProjection 確認框，
- *   避免在 onCreate 同步啟動遭系統丟棄。
- * - 覆寫 onNewIntent()，確保重複點擊方塊或 Niagara 桌面捷徑時絕對不會卡死無反應。
+ * 功能 3 極速授權代理視窗（v2.4.0 雙模式支援）：
+ * 1. 若已授與 PROJECT_MEDIA 且開啟「免確認直啟模式」：使用 DefaultDisplay 設定，
+ *    系統自動免彈確認框秒回傳授權，並自動啟用「快門瞬隱＋自動裁切系統條＋自動開啟 IG」。
+ * 2. 若未授與 PROJECT_MEDIA 或關閉直啟開關：使用 createConfigForUserChoice()，
+ *    維持原生「單一應用程式 → Instagram」隔離擷取模式。
  */
 class ScreenshotProjectionActivity : Activity() {
 
@@ -1158,6 +1159,7 @@ class ScreenshotProjectionActivity : Activity() {
     }
 
     private var waitingForResult = false
+    private var launchedFullScreenSkipMode = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         disableTransitions()
@@ -1186,7 +1188,6 @@ class ScreenshotProjectionActivity : Activity() {
     }
 
     private fun handleStartRequest() {
-        // 若連拍截圖已在運作中，再點一次即直接結束並恢復 0 常駐
         if (BurstScreenshotService.isRunning) {
             BurstScreenshotService.stop(this)
             Toast.makeText(this, "已結束連拍截圖，恢復 0 常駐", Toast.LENGTH_SHORT).show()
@@ -1194,7 +1195,6 @@ class ScreenshotProjectionActivity : Activity() {
             return
         }
 
-        // 先檢查「顯示在其他應用程式上層」權限
         if (!Settings.canDrawOverlays(this)) {
             Toast.makeText(
                 this,
@@ -1225,15 +1225,24 @@ class ScreenshotProjectionActivity : Activity() {
         if (isFinishing || isDestroyed) return
         try {
             val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            val useSkipMode = BurstScreenshotService.hasProjectMediaPermission(this) &&
+                AppPrefs.isBurstSkipConsentEnabled(this)
+            launchedFullScreenSkipMode = useSkipMode
+
             val captureIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForUserChoice())
+                val config = if (useSkipMode) {
+                    MediaProjectionConfig.createConfigForDefaultDisplay()
+                } else {
+                    MediaProjectionConfig.createConfigForUserChoice()
+                }
+                manager.createScreenCaptureIntent(config)
             } else {
                 manager.createScreenCaptureIntent()
             }
             startActivityForResult(captureIntent, REQ_PROJECTION)
         } catch (_: Exception) {
             waitingForResult = false
-            Toast.makeText(this, "無法開啟截圖確認視窗", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "無法開啟截圖工作階段", Toast.LENGTH_SHORT).show()
             finish()
         }
     }
@@ -1248,6 +1257,7 @@ class ScreenshotProjectionActivity : Activity() {
                     action = BurstScreenshotService.ACTION_START
                     putExtra(BurstScreenshotService.EXTRA_RESULT_CODE, resultCode)
                     putExtra(BurstScreenshotService.EXTRA_RESULT_DATA, data)
+                    putExtra(BurstScreenshotService.EXTRA_FULLSCREEN_MODE, launchedFullScreenSkipMode)
                 }
                 ContextCompat.startForegroundService(this, serviceIntent)
             } else {
@@ -1276,6 +1286,7 @@ class ScreenshotProjectionActivity : Activity() {
 package __PACKAGE_NAME__
 
 import android.app.Activity
+import android.app.AppOpsManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -1299,6 +1310,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.Process
 import android.os.VibrationEffect
 import android.os.VibratorManager
 import android.provider.MediaStore
@@ -1307,6 +1319,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -1321,9 +1334,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
 /**
- * 功能 3：IG 連拍靜音截圖服務（隨開隨停，平常 0 常駐）。
- * - 透過單一應用程式 MediaProjection 擷取畫面，浮動快門鈕與系統條不會入鏡。
- * - 直接靜默寫入 Pictures/Screenshots 相簿，完全無聲且無左下角系統預覽浮窗。
+ * 功能 3（v2.4.0 雙模式進化版）：IG 連拍靜音截圖服務（隨開隨停，平常 0 常駐）。
+ * - 模式 A（單一應用程式擷取）：系統自動隔離浮層與系統條，直接拍乾淨畫面。
+ * - 模式 B（PROJECT_MEDIA 免確認直啟）：
+ *   1. 點擊方塊／桌面捷徑零確認窗直啟，並可自動開啟／切回 Instagram。
+ *   2. 按下快門瞬間將浮動按鈕短暫隱藏 80ms（快門瞬隱技術），拍完立刻恢復，100% 不入鏡。
+ *   3. 支援自動裁切頂端狀態列與底部系統條，存出如同單一 App 擷取般的極淨限動截圖。
  */
 class BurstScreenshotService : Service() {
 
@@ -1333,13 +1349,30 @@ class BurstScreenshotService : Service() {
         const val ACTION_STOP = "com.pixel.nfchelper.ACTION_BURST_STOP"
         const val EXTRA_RESULT_CODE = "extra_result_code"
         const val EXTRA_RESULT_DATA = "extra_result_data"
+        const val EXTRA_FULLSCREEN_MODE = "extra_fullscreen_mode"
 
+        private const val IG_PACKAGE = "com.instagram.android"
         private const val CHANNEL_ID = "burst_screenshot_channel"
         private const val NOTIF_ID = 2002
 
         @Volatile
         var isRunning: Boolean = false
             private set
+
+        /** 檢查是否已透過 Shizuku/ADB 授與 PROJECT_MEDIA 免確認螢幕擷取權限 */
+        fun hasProjectMediaPermission(context: Context): Boolean {
+            return try {
+                val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+                val mode = appOps.unsafeCheckOpNoThrow(
+                    "android:project_media",
+                    Process.myUid(),
+                    context.packageName
+                )
+                mode == AppOpsManager.MODE_ALLOWED
+            } catch (_: Exception) {
+                false
+            }
+        }
 
         fun stop(context: Context) {
             try {
@@ -1369,6 +1402,7 @@ class BurstScreenshotService : Service() {
     private var virtualDisplay: VirtualDisplay? = null
     private var captureWidth = 1080
     private var captureHeight = 2400
+    private var isFullScreenMode = false
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
@@ -1403,6 +1437,7 @@ class BurstScreenshotService : Service() {
         val resultData = intent?.let {
             IntentCompat.getParcelableExtra(it, EXTRA_RESULT_DATA, Intent::class.java)
         }
+        isFullScreenMode = intent?.getBooleanExtra(EXTRA_FULLSCREEN_MODE, false) ?: false
 
         if (resultCode != Activity.RESULT_OK || resultData == null) {
             stopSelf()
@@ -1426,7 +1461,17 @@ class BurstScreenshotService : Service() {
         }
 
         showFloatingShutter()
-        Toast.makeText(this, "連拍靜音快門已就緒！點圓鈕即無聲存圖", Toast.LENGTH_SHORT).show()
+
+        // 免確認直啟模式下，若開啟「自動開啟 Instagram」，立即切到 IG 且保留目前限時動態
+        if (isFullScreenMode && AppPrefs.isBurstAutoOpenIg(this)) {
+            openInstagramIfInstalled()
+        }
+
+        Toast.makeText(
+            this,
+            if (isFullScreenMode) "免確認連拍快門已就緒！點圓鈕無聲存圖" else "連拍靜音快門已就緒！點圓鈕即無聲存圖",
+            Toast.LENGTH_SHORT
+        ).show()
         return START_NOT_STICKY
     }
 
@@ -1440,6 +1485,19 @@ class BurstScreenshotService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun openInstagramIfInstalled() {
+        try {
+            val rawIntent = packageManager.getLaunchIntentForPackage(IG_PACKAGE) ?: return
+            val resumeIntent = Intent(rawIntent).apply {
+                // 僅帶 FLAG_ACTIVITY_NEW_TASK，移除 RESET_TASK_IF_NEEDED 以免重置正在看的限時動態
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            startActivity(resumeIntent)
+        } catch (e: Exception) {
+            Log.w(TAG, "自動開啟 Instagram 失敗", e)
+        }
+    }
 
     private fun setupMediaProjection(resultCode: Int, data: Intent): Boolean {
         return try {
@@ -1609,6 +1667,19 @@ class BurstScreenshotService : Service() {
         val reader = imageReader ?: return
         if (!isCapturing.compareAndSet(false, true)) return
 
+        if (isFullScreenMode) {
+            // 全螢幕免確認模式：先瞬間隱藏浮動快門鈕，等待 80ms 讓系統合成乾淨畫面再擷取
+            floatingRoot?.visibility = View.INVISIBLE
+            mainHandler.postDelayed({
+                acquireAndProcessWithRestore(reader, retryLeft = 1)
+            }, 80L)
+        } else {
+            // 單一應用程式模式：系統已自動排除浮動按鈕，直接瞬間擷取
+            acquireAndProcessWithRestore(reader, retryLeft = 1)
+        }
+    }
+
+    private fun acquireAndProcessWithRestore(reader: ImageReader, retryLeft: Int) {
         val image: Image? = try {
             reader.acquireLatestImage()
         } catch (_: Exception) {
@@ -1616,27 +1687,25 @@ class BurstScreenshotService : Service() {
         }
 
         if (image == null) {
-            mainHandler.postDelayed({
-                val retryImg = try {
-                    imageReader?.acquireLatestImage()
-                } catch (_: Exception) {
-                    null
-                }
-                if (retryImg != null) {
-                    processAndSaveImage(retryImg)
-                } else {
-                    isCapturing.set(false)
-                    flashFeedback(success = false)
-                }
-            }, 90L)
+            if (retryLeft > 0) {
+                mainHandler.postDelayed({
+                    acquireAndProcessWithRestore(reader, retryLeft - 1)
+                }, 80L)
+            } else {
+                floatingRoot?.visibility = View.VISIBLE
+                isCapturing.set(false)
+                flashFeedback(success = false)
+            }
             return
         }
 
+        // 影像已取得，立刻恢復浮動快門鈕顯示
+        floatingRoot?.visibility = View.VISIBLE
         processAndSaveImage(image)
     }
 
     private fun processAndSaveImage(image: Image) {
-        val bitmap = try {
+        val rawBitmap = try {
             imageToBitmap(image)
         } catch (e: Exception) {
             Log.e(TAG, "影像轉換失敗", e)
@@ -1648,24 +1717,51 @@ class BurstScreenshotService : Service() {
             }
         }
 
-        if (bitmap == null) {
+        if (rawBitmap == null) {
             isCapturing.set(false)
             flashFeedback(success = false)
             return
+        }
+
+        // 若為全螢幕直啟模式且開啟「自動裁切上下系統條」，自動切掉頂端狀態列與底部小白條
+        val finalBitmap = if (isFullScreenMode && AppPrefs.isBurstCropSystemBars(this)) {
+            cropSystemBarsIfApplicable(rawBitmap)
+        } else {
+            rawBitmap
         }
 
         vibrateSubtle()
         flashFeedback(success = true)
 
         ioExecutor.execute {
-            val saved = saveBitmapToScreenshots(bitmap)
-            bitmap.recycle()
+            val saved = saveBitmapToScreenshots(finalBitmap)
+            finalBitmap.recycle()
             isCapturing.set(false)
             if (!saved) {
                 mainHandler.post {
                     Toast.makeText(this, "截圖存檔失敗", Toast.LENGTH_SHORT).show()
                 }
             }
+        }
+    }
+
+    private fun cropSystemBarsIfApplicable(source: Bitmap): Bitmap {
+        return try {
+            val wm = windowManager ?: return source
+            val insets = wm.currentWindowMetrics.windowInsets
+                .getInsetsIgnoringVisibility(WindowInsets.Type.systemBars())
+            val top = insets.top.coerceAtLeast(0)
+            val bottom = insets.bottom.coerceAtLeast(0)
+            val targetH = source.height - top - bottom
+            if ((top > 0 || bottom > 0) && targetH > 300 && top + targetH <= source.height) {
+                val cropped = Bitmap.createBitmap(source, 0, top, source.width, targetH)
+                source.recycle()
+                cropped
+            } else {
+                source
+            }
+        } catch (_: Exception) {
+            source
         }
     }
 
@@ -1828,9 +1924,7 @@ import android.util.Log
 import android.widget.Toast
 
 /**
- * 快捷方塊 2（v2.3.0 修復版）：
- * 移除會與 Android 15/16/17 SystemUI 衝突的 PendingIntent ActivityOptions，
- * 使用標準 4 參數 PendingIntent 確保點擊狀態列方塊 100% 正常啟動。
+ * 快捷方塊 2：IG 連拍靜音截圖（使用標準 4 參數 PendingIntent 確保 Android 15–17 穩定啟動）。
  */
 class BurstScreenshotTileService : TileService() {
 
@@ -1850,8 +1944,14 @@ class BurstScreenshotTileService : TileService() {
         super.onStartListening()
         val tile = qsTile ?: return
         val running = BurstScreenshotService.isRunning
+        val skipReady = BurstScreenshotService.hasProjectMediaPermission(this) &&
+            AppPrefs.isBurstSkipConsentEnabled(this)
         tile.label = getString(R.string.tile_screenshot_label)
-        tile.subtitle = if (running) "連拍中（點此關閉）" else "靜音無預覽"
+        tile.subtitle = when {
+            running -> "連拍中（點此關閉）"
+            skipReady -> "一鍵免確認直啟"
+            else -> "靜音無預覽"
+        }
         tile.icon = Icon.createWithResource(this, R.drawable.ic_screenshot_burst)
         tile.state = if (running) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         tile.updateTile()
@@ -1902,7 +2002,7 @@ class BurstScreenshotTileService : TileService() {
 }
 """)
 
-    # 3.7 功能 4：Niagara 氣泡啟動器與桌面捷徑工具
+    # 3.7 功能 4：氣泡啟動器與桌面捷徑工具
     files[f"{pkg_path}/BubbleManager.kt"] = with_pkg(r"""
 package __PACKAGE_NAME__
 
@@ -1931,15 +2031,19 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 
 /**
- * 功能 4（v2.3.0）：Niagara 對話氣泡啟動器＋桌面零延遲捷徑工具。
+ * 功能 4（v2.4.0）：通用「氣泡啟動器」＋「釘選捷徑到桌面」工具。
  */
 object BubbleManager {
     private const val TAG = "BubbleManager"
-    const val CHANNEL_ID = "niagara_app_bubbles_channel"
+    const val CHANNEL_ID = "app_bubbles_launcher_channel"
     const val ACTION_LAUNCH_BUBBLE = "com.pixel.nfchelper.ACTION_LAUNCH_BUBBLE"
     const val EXTRA_TARGET_PACKAGE = "extra_target_package"
 
-    /** 常見於啟動跳板內部寫死 singleTask 的主流 App（系統禁止塞入公開對話氣泡） */
+    /**
+     * 已知無法停留在公開「對話氣泡」內的 App 清單：
+     * 常見原因包含 singleTask 獨立任務、跳板頁硬塞 FLAG_ACTIVITY_NEW_TASK、
+     * 宣告 resizeableActivity="false" 禁止多視窗縮放，或獨立安全驗證／生物辨識視窗。
+     */
     private val KNOWN_BUBBLE_RESTRICTED_PACKAGES = setOf(
         "com.android.chrome",
         "com.brave.browser",
@@ -1952,7 +2056,9 @@ object BubbleManager {
         "com.google.android.youtube",
         "com.google.android.calculator",
         "com.google.android.apps.maps",
-        "com.spotify.music"
+        "com.spotify.music",
+        "com.azure.authenticator",
+        "com.google.android.apps.authenticator2"
     )
 
     data class AppEntry(
@@ -2142,10 +2248,10 @@ object BubbleManager {
         }
     }
 
-    /** 將「IG 連拍靜音截圖」零延遲捷徑釘選到 Niagara Launcher（100% 避開回桌面 5 秒冷卻鎖） */
+    /** 將「連拍截圖」零延遲捷徑釘選到桌面（100% 避開回桌面 5 秒冷卻鎖） */
     fun pinBurstScreenshotShortcutToLauncher(context: Context) {
         if (!ShortcutManagerCompat.isRequestPinShortcutSupported(context)) {
-            Toast.makeText(context, "目前啟動器不支援釘選桌面捷徑", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "目前桌面啟動器不支援釘選捷徑", Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -2166,16 +2272,16 @@ object BubbleManager {
 
         val requested = ShortcutManagerCompat.requestPinShortcut(context, pinShortcut, null)
         if (requested) {
-            Toast.makeText(context, "已送出「連拍截圖」零延遲捷徑至 Niagara／桌面", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, "已送出「連拍截圖」零延遲捷徑至桌面", Toast.LENGTH_LONG).show()
         } else {
-            Toast.makeText(context, "無法建立桌面捷徑，請確認啟動器權限", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "無法建立桌面捷徑，請確認桌面啟動器權限", Toast.LENGTH_SHORT).show()
         }
     }
 
-    /** 將指定 App 的「氣泡捷徑」直接釘選到 Niagara Launcher（或桌面） */
+    /** 將指定 App 的「氣泡捷徑」直接釘選到桌面 */
     fun pinBubbleShortcutToLauncher(context: Context, targetPackage: String) {
         if (!ShortcutManagerCompat.isRequestPinShortcutSupported(context)) {
-            Toast.makeText(context, "目前啟動器不支援釘選桌面捷徑", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "目前桌面啟動器不支援釘選捷徑", Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -2196,9 +2302,9 @@ object BubbleManager {
 
         val requested = ShortcutManagerCompat.requestPinShortcut(context, pinShortcut, null)
         if (requested) {
-            Toast.makeText(context, "已送出「氣泡・$appLabel」捷徑至桌面／Niagara", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "已送出「氣泡・$appLabel」捷徑至桌面", Toast.LENGTH_SHORT).show()
         } else {
-            Toast.makeText(context, "無法建立桌面捷徑，請確認啟動器權限", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "無法建立桌面捷徑，請確認桌面啟動器權限", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -2247,7 +2353,7 @@ import android.os.Build
 import android.os.Bundle
 
 /**
- * 極速氣泡啟動代理（供 Niagara 桌面捷徑前景觸發，毫秒級發出氣泡通知並立即關閉）。
+ * 極速氣泡啟動代理（供桌面捷徑前景觸發，毫秒級發出氣泡通知並立即關閉）。
  */
 class BubbleLaunchProxyActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -2367,10 +2473,7 @@ import android.service.quicksettings.TileService
 import android.util.Log
 
 /**
- * 快捷方塊 3（v2.3.0）：
- * 1. 使用 TileService.showDialog() 於狀態列上方 0.05 秒瞬間彈出常用氣泡清單。
- * 2. 點選 App 後直接呼叫 BubbleManager.launchAppInBubble() 發出氣泡通知，0 延遲。
- * 3. 管理清單改採標準 4 參數 PendingIntent，避免與 Android 15/16/17 衝突。
+ * 快捷方塊 3：氣泡啟動器（原生 showDialog 直發氣泡通知，0 延遲）。
  */
 class BubbleLauncherTileService : TileService() {
 
@@ -2388,7 +2491,7 @@ class BubbleLauncherTileService : TileService() {
         super.onClick()
         val favorites = AppPrefs.getBubbleFavoritePackages(this)
         val builder = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("氣泡快速啟動")
+            .setTitle("氣泡啟動器")
             .setNegativeButton("關閉", null)
             .setNeutralButton("管理清單") { _, _ ->
                 openActivityAndCollapse(
@@ -2420,7 +2523,7 @@ class BubbleLauncherTileService : TileService() {
         try {
             showDialog(builder.create())
         } catch (e: Exception) {
-            Log.e("BubbleTile", "顯示氣泡快速啟動面板失敗", e)
+            Log.e("BubbleTile", "顯示氣泡啟動器面板失敗", e)
         }
     }
 
@@ -2478,9 +2581,9 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 
 /**
- * Pixel 全能助手 v2.3.0 主控台：
- * 整合 NFC 一鍵方塊、IG 連拍靜音截圖、Niagara 氣泡啟動器、Google 錢包鎖屏防護自動 NFC，
- * 並內建「多工頁選單卡住一鍵還原」工具（清除 v2.1 自由小窗殘留旗標＋開啟 Pixel 啟動器強制停止）。
+ * Pixel 全能助手 v2.4.0 主控台：
+ * 整合 NFC 一鍵方塊、IG 連拍靜音截圖（支援 PROJECT_MEDIA 免確認直啟＋自動開 IG＋裁切系統條）、
+ * 通用「氣泡啟動器」、Google 錢包鎖屏防護自動 NFC，以及多工頁異常一鍵還原工具。
  */
 class MainActivity : AppCompatActivity() {
 
@@ -2497,9 +2600,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnOpenAppInfo: MaterialButton
 
     private lateinit var tvBurstStatusBadge: TextView
+    private lateinit var tvBurstProjectMediaHint: TextView
     private lateinit var btnStartStopBurst: MaterialButton
     private lateinit var btnAddBurstTile: MaterialButton
     private lateinit var btnPinBurstShortcut: MaterialButton
+    private lateinit var btnCopyProjectMediaCmd: MaterialButton
+    private lateinit var switchBurstSkipConsent: MaterialSwitch
+    private lateinit var switchBurstAutoOpenIg: MaterialSwitch
+    private lateinit var switchBurstCropBars: MaterialSwitch
 
     private lateinit var tvBubbleStatusBadge: TextView
     private lateinit var btnEnableBubblePerm: MaterialButton
@@ -2549,6 +2657,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         WalletMonitorService.syncServiceState(this)
         NfcQuickTileService.syncTileFromHardware(this)
+        BurstScreenshotTileService.requestTileUpdate(this)
         refreshUiStatus()
     }
 
@@ -2566,9 +2675,14 @@ class MainActivity : AppCompatActivity() {
         btnOpenAppInfo = findViewById(R.id.btnOpenAppInfo)
 
         tvBurstStatusBadge = findViewById(R.id.tvBurstStatusBadge)
+        tvBurstProjectMediaHint = findViewById(R.id.tvBurstProjectMediaHint)
         btnStartStopBurst = findViewById(R.id.btnStartStopBurst)
         btnAddBurstTile = findViewById(R.id.btnAddBurstTile)
         btnPinBurstShortcut = findViewById(R.id.btnPinBurstShortcut)
+        btnCopyProjectMediaCmd = findViewById(R.id.btnCopyProjectMediaCmd)
+        switchBurstSkipConsent = findViewById(R.id.switchBurstSkipConsent)
+        switchBurstAutoOpenIg = findViewById(R.id.switchBurstAutoOpenIg)
+        switchBurstCropBars = findViewById(R.id.switchBurstCropBars)
 
         tvBubbleStatusBadge = findViewById(R.id.tvBubbleStatusBadge)
         btnEnableBubblePerm = findViewById(R.id.btnEnableBubblePerm)
@@ -2708,7 +2822,35 @@ class MainActivity : AppCompatActivity() {
             BubbleManager.pinBurstScreenshotShortcutToLauncher(this)
         }
 
-        // --- 功能 4：Niagara 氣泡啟動器 ---
+        btnCopyProjectMediaCmd.setOnClickListener {
+            val cmd = "appops set $packageName PROJECT_MEDIA allow"
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("Project Media Grant", cmd))
+            Toast.makeText(
+                this,
+                "已複製免確認直啟指令！請貼到 aShell 執行（電腦端請在前方加 adb shell）",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+
+        switchBurstSkipConsent.setOnCheckedChangeListener { _, isChecked ->
+            if (updatingUi) return@setOnCheckedChangeListener
+            AppPrefs.setBurstSkipConsentEnabled(this, isChecked)
+            BurstScreenshotTileService.requestTileUpdate(this)
+            refreshUiStatus()
+        }
+
+        switchBurstAutoOpenIg.setOnCheckedChangeListener { _, isChecked ->
+            if (updatingUi) return@setOnCheckedChangeListener
+            AppPrefs.setBurstAutoOpenIg(this, isChecked)
+        }
+
+        switchBurstCropBars.setOnCheckedChangeListener { _, isChecked ->
+            if (updatingUi) return@setOnCheckedChangeListener
+            AppPrefs.setBurstCropSystemBars(this, isChecked)
+        }
+
+        // --- 功能 4：氣泡啟動器 ---
         btnEnableBubblePerm.setOnClickListener {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 !BubbleManager.hasNotificationPermission(this)
@@ -2796,8 +2938,12 @@ class MainActivity : AppCompatActivity() {
                     MaterialAlertDialogBuilder(this)
                         .setTitle("「${chosen.label}」受 Android 系統限制")
                         .setMessage(
-                            "此 App 宣告了 singleTask 單一任務模式，Android 系統禁止第三方 App 將其內嵌進公開對話氣泡（開啟時會自動彈回全螢幕）。\n\n" +
-                                "建議改用 Android 17 原生分割畫面，或偶爾從 Pixel Launcher 建立系統泡泡。仍要加入清單測試嗎？"
+                            "此 App 因以下任一 Android 系統層級限制，無法停留在第三方公開對話氣泡中（開啟時會自動彈回全螢幕）：\n" +
+                                "• 宣告 singleTask / singleInstance 獨立任務模式\n" +
+                                "• 啟動跳板頁在內部硬塞 FLAG_ACTIVITY_NEW_TASK\n" +
+                                "• 宣告 resizeableActivity=\"false\" 禁止多視窗縮放\n" +
+                                "• 觸發獨立生物辨識或安全驗證視窗（如 Microsoft Authenticator）\n\n" +
+                                "建議改用 Android 17 原生分割畫面，仍要加入清單測試嗎？"
                         )
                         .setPositiveButton("仍要加入") { _, _ ->
                             AppPrefs.addBubbleFavoritePackage(this, chosen.packageName)
@@ -2831,7 +2977,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             val tvName = TextView(this).apply {
-                text = if (restricted) "$label\n(⚠ singleTask 限制)" else label
+                text = if (restricted) "$label\n(⚠ 系統氣泡限制)" else label
                 textSize = 14f
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
@@ -2935,13 +3081,17 @@ class MainActivity : AppCompatActivity() {
             )
         )
 
-        // 2. IG 連拍截圖狀態
+        // 2. IG 連拍截圖狀態與免確認直啟狀態
         val overlayOk = Settings.canDrawOverlays(this)
+        val projectMediaOk = BurstScreenshotService.hasProjectMediaPermission(this)
+        val skipEnabled = AppPrefs.isBurstSkipConsentEnabled(this)
         val burstRunning = BurstScreenshotService.isRunning
+
         tvBurstStatusBadge.text = when {
             burstRunning -> "連拍中 ●"
-            overlayOk -> "就緒（平常 0 常駐）"
-            else -> "待開懸浮窗權限"
+            !overlayOk -> "待開懸浮窗權限"
+            projectMediaOk && skipEnabled -> "免確認直啟就緒 ✓"
+            else -> "就緒（單一 App 模式）"
         }
         tvBurstStatusBadge.setTextColor(
             ContextCompat.getColor(
@@ -2955,7 +3105,19 @@ class MainActivity : AppCompatActivity() {
         )
         btnStartStopBurst.text = if (burstRunning) "結束連拍截圖" else "啟動 IG 連拍截圖"
 
-        // 3. Niagara 氣泡啟動器狀態
+        tvBurstProjectMediaHint.text = if (projectMediaOk) {
+            "免確認直啟授權（PROJECT_MEDIA）：已授權 ✓ — 點方塊或桌面捷徑直接開拍，免手動選 App！"
+        } else {
+            "選用升級：複製下方直啟指令到 aShell 執行一次，即可跳過系統選擇視窗並自動開啟 IG（未執行時則維持原生「單一應用程式」選擇模式）。"
+        }
+
+        switchBurstSkipConsent.isChecked = skipEnabled
+        switchBurstAutoOpenIg.isChecked = AppPrefs.isBurstAutoOpenIg(this)
+        switchBurstCropBars.isChecked = AppPrefs.isBurstCropSystemBars(this)
+        switchBurstAutoOpenIg.isEnabled = skipEnabled
+        switchBurstCropBars.isEnabled = skipEnabled
+
+        // 3. 氣泡啟動器狀態
         val notifOk = BubbleManager.hasNotificationPermission(this)
         val bubbleOk = BubbleManager.areBubblesAllowed(this)
         tvBubbleStatusBadge.text = when {
@@ -3024,9 +3186,9 @@ class MainActivity : AppCompatActivity() {
     <string name="wallet_channel_desc">僅在螢幕亮起時偵測 Google 錢包以自動開關 NFC，可安心關閉此通知顯示。</string>
 
     <string name="burst_channel_name">IG 連拍靜音截圖</string>
-    <string name="burst_channel_desc">進行單一應用程式靜音連拍截圖時顯示。</string>
+    <string name="burst_channel_desc">進行靜音連拍截圖時顯示。</string>
 
-    <string name="bubble_channel_name">Niagara 氣泡啟動器</string>
+    <string name="bubble_channel_name">氣泡啟動器</string>
     <string name="bubble_channel_desc">用於以系統對話氣泡開啟指定應用程式。</string>
 </resources>
 """)
@@ -3174,7 +3336,7 @@ class MainActivity : AppCompatActivity() {
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
         android:gravity="center"
-        android:text="若目標 App 自動跳回全螢幕，表示該 App 宣告 singleTask 受 Android 公開氣泡限制（建議改用原生分割畫面）。"
+        android:text="若目標 App 自動跳回全螢幕，表示該 App 因獨立任務模式（singleTask / NEW_TASK）、禁止多視窗縮放或安全驗證機制，受 Android 公開氣泡限制（建議改用原生分割畫面）。"
         android:textAppearance="?attr/textAppearanceBodySmall"
         android:textColor="?attr/colorOnSurfaceVariant" />
 
@@ -3225,7 +3387,7 @@ class MainActivity : AppCompatActivity() {
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:layout_marginBottom="18dp"
-            android:text="v2.3.0 穩定修復版（免無障礙・相容銀行 App）：即時同步 NFC・鎖屏錢包防護・連拍截圖・氣泡啟動器"
+            android:text="v2.4.0 免確認直啟連拍＆通用版（免無障礙・相容銀行 App）：即時 NFC・免確認連拍・氣泡啟動器・鎖屏錢包防護"
             android:textAppearance="?attr/textAppearanceBodyMedium"
             android:textColor="?attr/colorOnSurfaceVariant" />
 
@@ -3360,7 +3522,7 @@ class MainActivity : AppCompatActivity() {
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
-                    android:text="選「單一應用程式 → Instagram」啟動浮動快門鈕：100% 靜音、零左下角預覽窗、用完點 ✕ 恢復 0 常駐。已修復狀態列方塊無法啟動的問題，並支援釘選桌面捷徑到 Niagara。"
+                    android:text="100% 靜音、零左下角預覽窗、用完點 ✕ 恢復 0 常駐。支援「免確認直啟模式（自動開 IG＋快門瞬隱不入鏡＋裁切系統條）」與原生「單一應用程式擷取」。"
                     android:textAppearance="?attr/textAppearanceBodySmall"
                     android:textColor="?attr/colorOnSurfaceVariant" />
 
@@ -3393,11 +3555,47 @@ class MainActivity : AppCompatActivity() {
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:text="釘選零延遲「連拍截圖」捷徑到 Niagara" />
+                    android:text="釘選零延遲「連拍截圖」捷徑到桌面" />
+
+                <TextView
+                    android:id="@+id/tvBurstProjectMediaHint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="檢查免確認直啟授權中…"
+                    android:textAppearance="?attr/textAppearanceBodySmall"
+                    android:textColor="?attr/colorOnSurfaceVariant" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnCopyProjectMediaCmd"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="複製免確認直啟授權指令（PROJECT_MEDIA）" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchBurstSkipConsent"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="已授權時跳過選擇確認窗，點了直接開始連拍" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchBurstAutoOpenIg"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="免確認直啟時自動開啟／切回 Instagram" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchBurstCropBars"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="免確認直啟截圖自動裁切頂端狀態列與底部小白條" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- 卡片 3：Niagara 氣泡啟動器 -->
+        <!-- 卡片 3：氣泡啟動器 -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -3420,7 +3618,7 @@ class MainActivity : AppCompatActivity() {
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="Niagara 氣泡啟動器"
+                        android:text="氣泡啟動器"
                         android:textAppearance="?attr/textAppearanceTitleMedium"
                         android:textStyle="bold" />
 
@@ -3436,7 +3634,7 @@ class MainActivity : AppCompatActivity() {
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
-                    android:text="免無障礙、狀態列直發氣泡 0 延遲。註：Android 系統限制瀏覽器／IG／YouTube／計算機等 singleTask App 無法嵌進公開氣泡，挑選清單已自動標註。"
+                    android:text="免無障礙、狀態列直發氣泡 0 延遲，支援釘選捷徑到桌面。註：受 Android 系統多視窗／獨立任務／安全驗證限制的 App（如瀏覽器、IG、YouTube、Microsoft Authenticator 等）無法停留在公開氣泡中，清單已標註。"
                     android:textAppearance="?attr/textAppearanceBodySmall"
                     android:textColor="?attr/colorOnSurfaceVariant" />
 
@@ -3666,13 +3864,12 @@ class MainActivity : AppCompatActivity() {
 """)
 
     files["README.md"] = with_pkg(r"""
-# Pixel 全能助手 v2.3.0（穩定修復・免無障礙版）
+# Pixel 全能助手 v2.4.0（免確認直啟連拍＆通用免無障礙版）
 
-## v2.3.0 修復與升級
-1. 修復 IG 連拍截圖狀態列方塊點了無法啟動的問題。
-2. 新增系統多工頁異常修復工具，可一鍵歸零 v2.1 自由小窗殘留旗標並重置 Pixel 啟動器。
-3. 修復 NFC 狀態列方塊未即時更新（改用 RECEIVER_EXPORTED 接收 com.android.nfc 廣播並加入即時直推同步）。
-4. 新增「鎖定畫面雙擊電源鍵開 Google 錢包時先保持關閉 NFC，等解鎖螢幕後才自動開啟」安全防護（預設開啟）。
+## v2.4.0 升級重點
+1. IG 連拍靜音截圖新增「免確認直啟模式（PROJECT_MEDIA）」：免跳選擇窗直啟、自動開啟 Instagram、快門瞬隱不入鏡並支援自動裁切上下系統條。
+2. 全面通用化更名為「氣泡啟動器」與「釘選捷徑到桌面」。
+3. 將 Microsoft Authenticator 等受限 App 加入標註，並詳列 Android 公開氣泡的 4 大系統限制原因。
 """)
 
     return files
@@ -3689,7 +3886,7 @@ def write_project(output_dir: Path, force: bool = False) -> None:
         full_path.parent.mkdir(parents=True, exist_ok=True)
         full_path.write_text(content, encoding="utf-8", newline="\n")
 
-    print(f"[完成] 已成功建立 Pixel 全能助手 v2.3.0 專案於：{output_dir.resolve()}")
+    print(f"[完成] 已成功建立 Pixel 全能助手 v2.4.0 專案於：{output_dir.resolve()}")
     print(f"[檔案數] 共產生 {len(files)} 個專案檔案。")
 
 
@@ -3711,7 +3908,7 @@ def run_gradle_build(project_dir: Path, release: bool = False) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="產生 Pixel 全能助手 v2.3.0（NFC 即時同步、鎖屏錢包防護、連拍截圖、氣泡啟動器）Android 專案。"
+        description="產生 Pixel 全能助手 v2.4.0（NFC 即時同步、免確認直啟連拍、通用氣泡啟動器、鎖屏錢包防護）Android 專案。"
     )
     parser.add_argument(
         "-o", "--output",
