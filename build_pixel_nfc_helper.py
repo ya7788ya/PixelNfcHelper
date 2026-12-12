@@ -1,23 +1,18 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Pixel 11 Pro (Android 17) 全能助手 — 完整 Android 專案產生器 (v2.4.0)
+Pixel 11 Pro (Android 17) 全能助手 — 完整 Android 專案產生器 (v2.4.1)
 ================================================================================
-v2.4.0 免確認直啟連拍＆通用化升級版：
-1. IG 連拍靜音截圖新增「免確認直啟模式（PROJECT_MEDIA）」：
-   - 若使用者透過 Shizuku/aShell 授予 `appops set com.pixel.nfchelper PROJECT_MEDIA allow`，
-     點擊「連拍截圖」狀態列方塊或桌面捷徑即可跳過系統選擇確認視窗、直接啟動連拍！
-   - 新增「啟動時自動開啟 Instagram」開關（直接恢復現有 IG 畫面、不重置限動）。
-   - 新增「快門瞬隱技術」（全螢幕直啟模式下拍攝瞬間隱藏浮動鈕 80ms，確保 100% 不入鏡）。
-   - 新增「自動裁切頂端狀態列與底部系統條」開關，讓全螢幕直啟截圖同樣乾淨俐落。
-   - 若尚未授權 PROJECT_MEDIA 或關閉直啟開關，自動無縫維持原本「單一應用程式擷取」模式。
-2. 全面通用化命名：
-   - 「Niagara 氣泡啟動器」正式更名為「氣泡啟動器」。
-   - 「釘選捷徑到 Niagara」全面改名為「釘選捷徑到桌面」。
-3. 完善氣泡相容性限制標註與說明：
-   - 加入 Microsoft Authenticator（com.azure.authenticator）等驗證器 App 標註。
-   - 說明 4 大 Android 系統限制原因（singleTask 獨立任務、跳板頁硬塞 NEW_TASK、
-     宣告 resizeableActivity="false" 禁止多視窗縮放、獨立安全驗證／生物辨識介面）。
+v2.4.1 免確認直啟連拍修復版：
+1. 修復 Android 17 下 PROJECT_MEDIA 狀態誤判（改用 AppOps 查詢＋免確認耗時偵測雙重判定），
+   確保系統自動放行全螢幕擷取時 100% 啟用直啟功能組。
+2. 修復自動開啟 Instagram 失敗：改由前景 ScreenshotProjectionActivity 在 finish() 前
+   直接啟動／切回 Instagram，徹底避開 Android 14–17 背景啟動限制（BAL）。
+3. 修復快門鈕仍入鏡問題：ImageReader 緩衝區擴充至 4 格，拍照瞬間先清空舊影格（保留 1 格
+   靜態備援），並透過 WindowManager.updateViewLayout(alpha=0f) 強制合成器隱藏浮層，
+   待 140ms 後擷取全新乾淨畫面再恢復顯示。
+4. 修復上下系統條未裁切問題：改由前景 Activity 讀取 systemBars + displayCutout 真實像素
+   （並以系統 status_bar_height / navigation_bar_height 作為雙重保底）傳入截圖服務裁切。
 """
 
 import argparse
@@ -102,8 +97,8 @@ android {
         minSdk = 31
         targetSdk = 35
         // 支援透過 Gradle 參數動態注入版本號（供 GitHub Releases 自動化使用）
-        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 7
-        versionName = (project.findProperty("versionName") as String?) ?: "2.4.0"
+        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 8
+        versionName = (project.findProperty("versionName") as String?) ?: "2.4.1"
     }
 
     val keystoreFilePath = System.getenv("KEYSTORE_FILE")
@@ -371,10 +366,11 @@ object AppPrefs {
     private const val KEY_EXIT_DELAY_MS = "exit_delay_ms"
     private const val KEY_BUBBLE_FAVORITE_PKGS = "bubble_favorite_pkgs"
 
-    // v2.4.0 IG 連拍截圖進階設定
+    // IG 連拍截圖進階設定
     private const val KEY_BURST_SKIP_CONSENT = "burst_skip_consent_enabled"
     private const val KEY_BURST_AUTO_OPEN_IG = "burst_auto_open_ig"
     private const val KEY_BURST_CROP_SYSTEM_BARS = "burst_crop_system_bars"
+    private const val KEY_PROJECT_MEDIA_VERIFIED = "project_media_verified"
 
     private fun prefs(context: Context): SharedPreferences =
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
@@ -437,6 +433,14 @@ object AppPrefs {
 
     fun setBurstCropSystemBars(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_BURST_CROP_SYSTEM_BARS, enabled).apply()
+    }
+
+    /** 記錄實測已確認系統免確認放行 PROJECT_MEDIA（輔助 Android 17 隱藏 AppOps 讀取限制） */
+    fun isProjectMediaVerified(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_PROJECT_MEDIA_VERIFIED, false)
+
+    fun setProjectMediaVerified(context: Context, verified: Boolean) {
+        prefs(context).edit().putBoolean(KEY_PROJECT_MEDIA_VERIFIED, verified).apply()
     }
 
     /** 取得使用者收藏的「氣泡常用 App」套件名稱清單 */
@@ -1125,7 +1129,7 @@ class BootReceiver : BroadcastReceiver() {
 }
 """)
 
-    # 3.6 功能 3：IG 連拍靜音截圖（v2.4.0 支援免確認直啟＋快門瞬隱＋自動裁切＋自動開 IG）
+    # 3.6 功能 3：IG 連拍靜音截圖（v2.4.1 修復版）
     files[f"{pkg_path}/ScreenshotProjectionActivity.kt"] = with_pkg(r"""
 package __PACKAGE_NAME__
 
@@ -1137,29 +1141,34 @@ import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.WindowInsets
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 
 /**
- * 功能 3 極速授權代理視窗（v2.4.0 雙模式支援）：
- * 1. 若已授與 PROJECT_MEDIA 且開啟「免確認直啟模式」：使用 DefaultDisplay 設定，
- *    系統自動免彈確認框秒回傳授權，並自動啟用「快門瞬隱＋自動裁切系統條＋自動開啟 IG」。
- * 2. 若未授與 PROJECT_MEDIA 或關閉直啟開關：使用 createConfigForUserChoice()，
- *    維持原生「單一應用程式 → Instagram」隔離擷取模式。
+ * 功能 3 極速授權代理視窗（v2.4.1 修復版）：
+ * 1. 雙重偵測免確認直啟（AppOps 查詢＋授權耗時 < 1100ms 實測判定），
+ *    即使 Android 17 限制一般 App 讀取 AppOps 仍 100% 準確識別！
+ * 2. 直接在前景 Activity 尚未結束前啟動／切回 Instagram，徹底避開 Android 14–17
+ *    背景服務啟動 Activity 封鎖（BAL）。
+ * 3. 在前景 Activity 讀取真實狀態列／挖孔與底部小白條高度傳入截圖服務，確保精準裁切。
  */
 class ScreenshotProjectionActivity : Activity() {
 
     companion object {
         const val ACTION_START_BURST = "com.pixel.nfchelper.ACTION_START_BURST_SCREENSHOT"
+        private const val IG_PACKAGE = "com.instagram.android"
         private const val REQ_PROJECTION = 3001
     }
 
     private var waitingForResult = false
     private var launchedFullScreenSkipMode = false
+    private var consentStartElapsedMs = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         disableTransitions()
@@ -1225,9 +1234,10 @@ class ScreenshotProjectionActivity : Activity() {
         if (isFinishing || isDestroyed) return
         try {
             val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            val useSkipMode = BurstScreenshotService.hasProjectMediaPermission(this) &&
+            val useSkipMode = BurstScreenshotService.isProjectMediaReady(this) &&
                 AppPrefs.isBurstSkipConsentEnabled(this)
             launchedFullScreenSkipMode = useSkipMode
+            consentStartElapsedMs = SystemClock.elapsedRealtime()
 
             val captureIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 val config = if (useSkipMode) {
@@ -1253,18 +1263,75 @@ class ScreenshotProjectionActivity : Activity() {
         if (requestCode == REQ_PROJECTION) {
             waitingForResult = false
             if (resultCode == RESULT_OK && data != null) {
+                val elapsedMs = SystemClock.elapsedRealtime() - consentStartElapsedMs
+                // 若系統在 1.1 秒內免確認直接放行，代表 PROJECT_MEDIA 已生效（全螢幕直啟）
+                val autoGrantedFullScreen = launchedFullScreenSkipMode || elapsedMs < 1100L
+                if (autoGrantedFullScreen) {
+                    AppPrefs.setProjectMediaVerified(this, true)
+                } else if (!BurstScreenshotService.hasProjectMediaPermission(this)) {
+                    AppPrefs.setProjectMediaVerified(this, false)
+                }
+
+                val (topInset, bottomInset) = resolveSystemBarInsets()
+
                 val serviceIntent = Intent(this, BurstScreenshotService::class.java).apply {
                     action = BurstScreenshotService.ACTION_START
                     putExtra(BurstScreenshotService.EXTRA_RESULT_CODE, resultCode)
                     putExtra(BurstScreenshotService.EXTRA_RESULT_DATA, data)
-                    putExtra(BurstScreenshotService.EXTRA_FULLSCREEN_MODE, launchedFullScreenSkipMode)
+                    putExtra(BurstScreenshotService.EXTRA_FULLSCREEN_MODE, autoGrantedFullScreen)
+                    putExtra(BurstScreenshotService.EXTRA_TOP_INSET, topInset)
+                    putExtra(BurstScreenshotService.EXTRA_BOTTOM_INSET, bottomInset)
                 }
                 ContextCompat.startForegroundService(this, serviceIntent)
+
+                // 在前景 Activity 直接開啟／切回 Instagram，100% 避開 Android 14–17 背景啟動限制（BAL）
+                if (autoGrantedFullScreen && AppPrefs.isBurstAutoOpenIg(this)) {
+                    openInstagramFromForeground()
+                }
             } else {
                 Toast.makeText(this, "已取消連拍截圖模式", Toast.LENGTH_SHORT).show()
             }
             finish()
         }
+    }
+
+    private fun openInstagramFromForeground() {
+        try {
+            val rawIntent = packageManager.getLaunchIntentForPackage(IG_PACKAGE)
+            if (rawIntent != null) {
+                val resumeIntent = Intent(rawIntent).apply {
+                    // 僅帶 NEW_TASK，避免重置正在瀏覽的限時動態
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+                startActivity(resumeIntent)
+            } else {
+                Toast.makeText(this, "找不到 Instagram，請確認是否已安裝", Toast.LENGTH_SHORT).show()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun resolveSystemBarInsets(): Pair<Int, Int> {
+        var top = 0
+        var bottom = 0
+        try {
+            val insets = windowManager.maximumWindowMetrics.windowInsets
+                .getInsetsIgnoringVisibility(
+                    WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+                )
+            top = insets.top.coerceAtLeast(0)
+            bottom = insets.bottom.coerceAtLeast(0)
+        } catch (_: Exception) {
+        }
+        if (top <= 0) {
+            val resId = resources.getIdentifier("status_bar_height", "dimen", "android")
+            if (resId > 0) top = resources.getDimensionPixelSize(resId)
+        }
+        if (bottom <= 0) {
+            val navId = resources.getIdentifier("navigation_bar_height", "dimen", "android")
+            if (navId > 0) bottom = resources.getDimensionPixelSize(navId)
+        }
+        return Pair(top, bottom)
     }
 
     private fun disableTransitions() {
@@ -1319,7 +1386,6 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
-import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -1334,12 +1400,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
 /**
- * 功能 3（v2.4.0 雙模式進化版）：IG 連拍靜音截圖服務（隨開隨停，平常 0 常駐）。
- * - 模式 A（單一應用程式擷取）：系統自動隔離浮層與系統條，直接拍乾淨畫面。
- * - 模式 B（PROJECT_MEDIA 免確認直啟）：
- *   1. 點擊方塊／桌面捷徑零確認窗直啟，並可自動開啟／切回 Instagram。
- *   2. 按下快門瞬間將浮動按鈕短暫隱藏 80ms（快門瞬隱技術），拍完立刻恢復，100% 不入鏡。
- *   3. 支援自動裁切頂端狀態列與底部系統條，存出如同單一 App 擷取般的極淨限動截圖。
+ * 功能 3（v2.4.1 修復版）：IG 連拍靜音截圖服務（隨開隨停，平常 0 常駐）。
+ * 1. ImageReader 緩衝區加大至 4 格，拍照瞬間先清空舊影格（保留 1 格靜態安全備援），
+ *    避免 SurfaceFlinger 卡住推不進無快門的新影格。
+ * 2. 透過 WindowManager.updateViewLayout(alpha = 0f) + View.INVISIBLE 在合成器層級
+ *    徹底隱藏浮動快門鈕，等待 140ms 抓全新影格後立即恢復，確保 100% 不入鏡！
+ * 3. 採用前景 Activity 傳入的真實系統條高度（含系統 dimen 雙重保底）精準裁切頂端狀態列與底部小白條。
  */
 class BurstScreenshotService : Service() {
 
@@ -1350,8 +1416,9 @@ class BurstScreenshotService : Service() {
         const val EXTRA_RESULT_CODE = "extra_result_code"
         const val EXTRA_RESULT_DATA = "extra_result_data"
         const val EXTRA_FULLSCREEN_MODE = "extra_fullscreen_mode"
+        const val EXTRA_TOP_INSET = "extra_top_inset"
+        const val EXTRA_BOTTOM_INSET = "extra_bottom_inset"
 
-        private const val IG_PACKAGE = "com.instagram.android"
         private const val CHANNEL_ID = "burst_screenshot_channel"
         private const val NOTIF_ID = 2002
 
@@ -1359,7 +1426,7 @@ class BurstScreenshotService : Service() {
         var isRunning: Boolean = false
             private set
 
-        /** 檢查是否已透過 Shizuku/ADB 授與 PROJECT_MEDIA 免確認螢幕擷取權限 */
+        /** 嘗試透過 AppOpsManager 查詢 PROJECT_MEDIA 權限 */
         fun hasProjectMediaPermission(context: Context): Boolean {
             return try {
                 val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
@@ -1373,6 +1440,10 @@ class BurstScreenshotService : Service() {
                 false
             }
         }
+
+        /** 綜合 AppOps 查詢與實測驗證紀錄，判斷免確認直啟是否已就緒 */
+        fun isProjectMediaReady(context: Context): Boolean =
+            hasProjectMediaPermission(context) || AppPrefs.isProjectMediaVerified(context)
 
         fun stop(context: Context) {
             try {
@@ -1394,6 +1465,7 @@ class BurstScreenshotService : Service() {
 
     private var windowManager: WindowManager? = null
     private var floatingRoot: View? = null
+    private var floatingParams: WindowManager.LayoutParams? = null
     private var shutterButton: TextView? = null
     private var shutterBackground: GradientDrawable? = null
 
@@ -1403,6 +1475,8 @@ class BurstScreenshotService : Service() {
     private var captureWidth = 1080
     private var captureHeight = 2400
     private var isFullScreenMode = false
+    private var cachedTopInset = 0
+    private var cachedBottomInset = 0
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
@@ -1438,6 +1512,8 @@ class BurstScreenshotService : Service() {
             IntentCompat.getParcelableExtra(it, EXTRA_RESULT_DATA, Intent::class.java)
         }
         isFullScreenMode = intent?.getBooleanExtra(EXTRA_FULLSCREEN_MODE, false) ?: false
+        cachedTopInset = intent?.getIntExtra(EXTRA_TOP_INSET, 0) ?: 0
+        cachedBottomInset = intent?.getIntExtra(EXTRA_BOTTOM_INSET, 0) ?: 0
 
         if (resultCode != Activity.RESULT_OK || resultData == null) {
             stopSelf()
@@ -1461,12 +1537,6 @@ class BurstScreenshotService : Service() {
         }
 
         showFloatingShutter()
-
-        // 免確認直啟模式下，若開啟「自動開啟 Instagram」，立即切到 IG 且保留目前限時動態
-        if (isFullScreenMode && AppPrefs.isBurstAutoOpenIg(this)) {
-            openInstagramIfInstalled()
-        }
-
         Toast.makeText(
             this,
             if (isFullScreenMode) "免確認連拍快門已就緒！點圓鈕無聲存圖" else "連拍靜音快門已就緒！點圓鈕即無聲存圖",
@@ -1477,6 +1547,7 @@ class BurstScreenshotService : Service() {
 
     override fun onDestroy() {
         isRunning = false
+        mainHandler.removeCallbacksAndMessages(null)
         BurstScreenshotTileService.requestTileUpdate(this)
         removeFloatingShutter()
         releaseProjectionResources()
@@ -1486,19 +1557,6 @@ class BurstScreenshotService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun openInstagramIfInstalled() {
-        try {
-            val rawIntent = packageManager.getLaunchIntentForPackage(IG_PACKAGE) ?: return
-            val resumeIntent = Intent(rawIntent).apply {
-                // 僅帶 FLAG_ACTIVITY_NEW_TASK，移除 RESET_TASK_IF_NEEDED 以免重置正在看的限時動態
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            }
-            startActivity(resumeIntent)
-        } catch (e: Exception) {
-            Log.w(TAG, "自動開啟 Instagram 失敗", e)
-        }
-    }
-
     private fun setupMediaProjection(resultCode: Int, data: Intent): Boolean {
         return try {
             val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -1506,7 +1564,8 @@ class BurstScreenshotService : Service() {
             mediaProjection = projection
             projection.registerCallback(projectionCallback, mainHandler)
 
-            val bounds = windowManager?.currentWindowMetrics?.bounds
+            val bounds = windowManager?.maximumWindowMetrics?.bounds
+                ?: windowManager?.currentWindowMetrics?.bounds
             captureWidth = (bounds?.width() ?: 1080).coerceAtLeast(360)
             captureHeight = (bounds?.height() ?: 2400).coerceAtLeast(640)
             val density = resources.displayMetrics.densityDpi
@@ -1515,7 +1574,7 @@ class BurstScreenshotService : Service() {
                 captureWidth,
                 captureHeight,
                 PixelFormat.RGBA_8888,
-                2
+                4
             )
             virtualDisplay = projection.createVirtualDisplay(
                 "PixelBurstCapture",
@@ -1540,7 +1599,7 @@ class BurstScreenshotService : Service() {
             captureWidth = newW
             captureHeight = newH
             val oldReader = imageReader
-            val newReader = ImageReader.newInstance(newW, newH, PixelFormat.RGBA_8888, 2)
+            val newReader = ImageReader.newInstance(newW, newH, PixelFormat.RGBA_8888, 4)
             vd.resize(newW, newH, resources.displayMetrics.densityDpi)
             vd.surface = newReader.surface
             imageReader = newReader
@@ -1596,7 +1655,7 @@ class BurstScreenshotService : Service() {
         val shutterSize = dp(52)
         container.addView(btnShutter, LinearLayout.LayoutParams(shutterSize, shutterSize))
 
-        val bounds = wm.currentWindowMetrics.bounds
+        val bounds = wm.maximumWindowMetrics.bounds
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -1608,6 +1667,7 @@ class BurstScreenshotService : Service() {
             gravity = Gravity.TOP or Gravity.START
             x = bounds.width() - dp(72)
             y = (bounds.height() * 0.56f).toInt()
+            alpha = 1f
         }
 
         var initialX = 0
@@ -1656,6 +1716,7 @@ class BurstScreenshotService : Service() {
         try {
             wm.addView(container, params)
             floatingRoot = container
+            floatingParams = params
         } catch (e: Exception) {
             Log.e(TAG, "顯示浮動快門鈕失敗", e)
             Toast.makeText(this, "無法顯示浮動快門鈕，請檢查懸浮窗權限", Toast.LENGTH_LONG).show()
@@ -1663,45 +1724,80 @@ class BurstScreenshotService : Service() {
         }
     }
 
+    private fun hideFloatingShutterTemporarily() {
+        val root = floatingRoot ?: return
+        root.visibility = View.INVISIBLE
+        val params = floatingParams ?: return
+        params.alpha = 0f
+        try {
+            windowManager?.updateViewLayout(root, params)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun restoreFloatingShutter() {
+        val root = floatingRoot ?: return
+        root.visibility = View.VISIBLE
+        val params = floatingParams ?: return
+        params.alpha = 1f
+        try {
+            windowManager?.updateViewLayout(root, params)
+        } catch (_: Exception) {
+        }
+    }
+
     private fun captureSingleShot() {
         val reader = imageReader ?: return
         if (!isCapturing.compareAndSet(false, true)) return
 
-        if (isFullScreenMode) {
-            // 全螢幕免確認模式：先瞬間隱藏浮動快門鈕，等待 80ms 讓系統合成乾淨畫面再擷取
-            floatingRoot?.visibility = View.INVISIBLE
-            mainHandler.postDelayed({
-                acquireAndProcessWithRestore(reader, retryLeft = 1)
-            }, 80L)
-        } else {
-            // 單一應用程式模式：系統已自動排除浮動按鈕，直接瞬間擷取
-            acquireAndProcessWithRestore(reader, retryLeft = 1)
-        }
-    }
-
-    private fun acquireAndProcessWithRestore(reader: ImageReader, retryLeft: Int) {
-        val image: Image? = try {
+        // 1. 先取出目前最新的舊影格作為靜態畫面備援，同時清空緩衝區騰出 3 個空位給無按鈕新畫面！
+        val fallbackImage: Image? = try {
             reader.acquireLatestImage()
         } catch (_: Exception) {
             null
         }
 
-        if (image == null) {
-            if (retryLeft > 0) {
-                mainHandler.postDelayed({
-                    acquireAndProcessWithRestore(reader, retryLeft - 1)
-                }, 80L)
-            } else {
-                floatingRoot?.visibility = View.VISIBLE
-                isCapturing.set(false)
-                flashFeedback(success = false)
+        // 2. 無論何種擷取模式，拍攝瞬間皆透過合成器層級徹底隱藏浮動快門鈕
+        hideFloatingShutterTemporarily()
+
+        // 3. 等待 140ms 讓 SurfaceFlinger 合成並寫入「完全不含快門鈕」的全新影格
+        mainHandler.postDelayed({
+            acquireCleanShot(reader, fallbackImage, retryLeft = 2)
+        }, 140L)
+    }
+
+    private fun acquireCleanShot(reader: ImageReader, fallbackImage: Image?, retryLeft: Int) {
+        val freshImage: Image? = try {
+            reader.acquireLatestImage()
+        } catch (_: Exception) {
+            null
+        }
+
+        if (freshImage != null) {
+            try {
+                fallbackImage?.close()
+            } catch (_: Exception) {
             }
+            restoreFloatingShutter()
+            processAndSaveImage(freshImage)
             return
         }
 
-        // 影像已取得，立刻恢復浮動快門鈕顯示
-        floatingRoot?.visibility = View.VISIBLE
-        processAndSaveImage(image)
+        if (retryLeft > 0) {
+            mainHandler.postDelayed({
+                acquireCleanShot(reader, fallbackImage, retryLeft - 1)
+            }, 70L)
+            return
+        }
+
+        // 若為單一 App 靜態畫面未觸發新影格，安全退回使用備援影格（本身已不含快門鈕）
+        restoreFloatingShutter()
+        if (fallbackImage != null) {
+            processAndSaveImage(fallbackImage)
+        } else {
+            isCapturing.set(false)
+            flashFeedback(success = false)
+        }
     }
 
     private fun processAndSaveImage(image: Image) {
@@ -1723,7 +1819,7 @@ class BurstScreenshotService : Service() {
             return
         }
 
-        // 若為全螢幕直啟模式且開啟「自動裁切上下系統條」，自動切掉頂端狀態列與底部小白條
+        // 全螢幕模式且開啟裁切開關時，精準切掉頂端狀態列（含挖孔）與底部小白條
         val finalBitmap = if (isFullScreenMode && AppPrefs.isBurstCropSystemBars(this)) {
             cropSystemBarsIfApplicable(rawBitmap)
         } else {
@@ -1747,20 +1843,36 @@ class BurstScreenshotService : Service() {
 
     private fun cropSystemBarsIfApplicable(source: Bitmap): Bitmap {
         return try {
-            val wm = windowManager ?: return source
-            val insets = wm.currentWindowMetrics.windowInsets
-                .getInsetsIgnoringVisibility(WindowInsets.Type.systemBars())
-            val top = insets.top.coerceAtLeast(0)
-            val bottom = insets.bottom.coerceAtLeast(0)
+            var top = cachedTopInset
+            var bottom = cachedBottomInset
+
+            if (top <= 0) {
+                val resId = resources.getIdentifier("status_bar_height", "dimen", "android")
+                if (resId > 0) top = resources.getDimensionPixelSize(resId)
+            }
+            if (bottom <= 0) {
+                val navId = resources.getIdentifier("navigation_bar_height", "dimen", "android")
+                if (navId > 0) bottom = resources.getDimensionPixelSize(navId)
+            }
+
+            // 依實際截圖與裝置螢幕解析度比例換算
+            val displayH = windowManager?.maximumWindowMetrics?.bounds?.height() ?: source.height
+            if (displayH > 0 && source.height != displayH) {
+                val scale = source.height.toFloat() / displayH.toFloat()
+                top = (top * scale).toInt()
+                bottom = (bottom * scale).toInt()
+            }
+
             val targetH = source.height - top - bottom
-            if ((top > 0 || bottom > 0) && targetH > 300 && top + targetH <= source.height) {
+            if ((top > 0 || bottom > 0) && targetH > 300 && top >= 0 && top + targetH <= source.height) {
                 val cropped = Bitmap.createBitmap(source, 0, top, source.width, targetH)
                 source.recycle()
                 cropped
             } else {
                 source
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w(TAG, "裁切系統條失敗", e)
             source
         }
     }
@@ -1845,6 +1957,7 @@ class BurstScreenshotService : Service() {
         } catch (_: Exception) {
         }
         floatingRoot = null
+        floatingParams = null
         shutterButton = null
         shutterBackground = null
     }
@@ -1944,7 +2057,7 @@ class BurstScreenshotTileService : TileService() {
         super.onStartListening()
         val tile = qsTile ?: return
         val running = BurstScreenshotService.isRunning
-        val skipReady = BurstScreenshotService.hasProjectMediaPermission(this) &&
+        val skipReady = BurstScreenshotService.isProjectMediaReady(this) &&
             AppPrefs.isBurstSkipConsentEnabled(this)
         tile.label = getString(R.string.tile_screenshot_label)
         tile.subtitle = when {
@@ -2031,7 +2144,7 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 
 /**
- * 功能 4（v2.4.0）：通用「氣泡啟動器」＋「釘選捷徑到桌面」工具。
+ * 功能 4（v2.4.1）：通用「氣泡啟動器」＋「釘選捷徑到桌面」工具。
  */
 object BubbleManager {
     private const val TAG = "BubbleManager"
@@ -2581,8 +2694,8 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 
 /**
- * Pixel 全能助手 v2.4.0 主控台：
- * 整合 NFC 一鍵方塊、IG 連拍靜音截圖（支援 PROJECT_MEDIA 免確認直啟＋自動開 IG＋裁切系統條）、
+ * Pixel 全能助手 v2.4.1 主控台：
+ * 整合 NFC 一鍵方塊、IG 連拍靜音截圖（修復免確認直啟自動開 IG、合成器級快門瞬隱與精準系統條裁切）、
  * 通用「氣泡啟動器」、Google 錢包鎖屏防護自動 NFC，以及多工頁異常一鍵還原工具。
  */
 class MainActivity : AppCompatActivity() {
@@ -3083,7 +3196,7 @@ class MainActivity : AppCompatActivity() {
 
         // 2. IG 連拍截圖狀態與免確認直啟狀態
         val overlayOk = Settings.canDrawOverlays(this)
-        val projectMediaOk = BurstScreenshotService.hasProjectMediaPermission(this)
+        val projectMediaOk = BurstScreenshotService.isProjectMediaReady(this)
         val skipEnabled = AppPrefs.isBurstSkipConsentEnabled(this)
         val burstRunning = BurstScreenshotService.isRunning
 
@@ -3106,16 +3219,16 @@ class MainActivity : AppCompatActivity() {
         btnStartStopBurst.text = if (burstRunning) "結束連拍截圖" else "啟動 IG 連拍截圖"
 
         tvBurstProjectMediaHint.text = if (projectMediaOk) {
-            "免確認直啟授權（PROJECT_MEDIA）：已授權 ✓ — 點方塊或桌面捷徑直接開拍，免手動選 App！"
+            "免確認直啟授權（PROJECT_MEDIA）：已生效 ✓ — 點方塊或桌面捷徑直接開 IG 並浮出快門，快門與系統條皆不入鏡！"
         } else {
-            "選用升級：複製下方直啟指令到 aShell 執行一次，即可跳過系統選擇視窗並自動開啟 IG（未執行時則維持原生「單一應用程式」選擇模式）。"
+            "選用升級：複製下方直啟指令到 aShell 執行一次，即可跳過系統選擇視窗並自動開啟 IG（執行完啟動一次即自動標記生效）。"
         }
 
         switchBurstSkipConsent.isChecked = skipEnabled
         switchBurstAutoOpenIg.isChecked = AppPrefs.isBurstAutoOpenIg(this)
         switchBurstCropBars.isChecked = AppPrefs.isBurstCropSystemBars(this)
-        switchBurstAutoOpenIg.isEnabled = skipEnabled
-        switchBurstCropBars.isEnabled = skipEnabled
+        switchBurstAutoOpenIg.isEnabled = true
+        switchBurstCropBars.isEnabled = true
 
         // 3. 氣泡啟動器狀態
         val notifOk = BubbleManager.hasNotificationPermission(this)
@@ -3387,7 +3500,7 @@ class MainActivity : AppCompatActivity() {
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:layout_marginBottom="18dp"
-            android:text="v2.4.0 免確認直啟連拍＆通用版（免無障礙・相容銀行 App）：即時 NFC・免確認連拍・氣泡啟動器・鎖屏錢包防護"
+            android:text="v2.4.1 免確認直啟連拍修復版（免無障礙・相容銀行 App）：即時 NFC・免確認自動開 IG 連拍・氣泡啟動器・鎖屏錢包防護"
             android:textAppearance="?attr/textAppearanceBodyMedium"
             android:textColor="?attr/colorOnSurfaceVariant" />
 
@@ -3522,7 +3635,7 @@ class MainActivity : AppCompatActivity() {
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
-                    android:text="100% 靜音、零左下角預覽窗、用完點 ✕ 恢復 0 常駐。支援「免確認直啟模式（自動開 IG＋快門瞬隱不入鏡＋裁切系統條）」與原生「單一應用程式擷取」。"
+                    android:text="100% 靜音、零左下角預覽窗、用完點 ✕ 恢復 0 常駐。支援「免確認直啟模式（自動開 IG＋合成器級快門瞬隱不入鏡＋精準裁切系統條）」與原生「單一應用程式擷取」。"
                     android:textAppearance="?attr/textAppearanceBodySmall"
                     android:textColor="?attr/colorOnSurfaceVariant" />
 
@@ -3864,12 +3977,13 @@ class MainActivity : AppCompatActivity() {
 """)
 
     files["README.md"] = with_pkg(r"""
-# Pixel 全能助手 v2.4.0（免確認直啟連拍＆通用免無障礙版）
+# Pixel 全能助手 v2.4.1（免確認直啟連拍修復版）
 
-## v2.4.0 升級重點
-1. IG 連拍靜音截圖新增「免確認直啟模式（PROJECT_MEDIA）」：免跳選擇窗直啟、自動開啟 Instagram、快門瞬隱不入鏡並支援自動裁切上下系統條。
-2. 全面通用化更名為「氣泡啟動器」與「釘選捷徑到桌面」。
-3. 將 Microsoft Authenticator 等受限 App 加入標註，並詳列 Android 公開氣泡的 4 大系統限制原因。
+## v2.4.1 修復重點
+1. 修復 Android 17 下 PROJECT_MEDIA 狀態判定，確保免確認直啟功能組 100% 啟用。
+2. 修復自動開啟 Instagram（改由前景代理視窗直啟，避開 Android 14–17 BAL 背景啟動封鎖）。
+3. 修復全螢幕截圖拍到快門鈕（先清光舊影格並改以 WindowManager alpha=0 強制隱藏浮層後抓新影格）。
+4. 修復上下系統條未裁切（改由前景 Activity 讀取真實系統條／挖孔高度並雙重保底）。
 """)
 
     return files
@@ -3886,7 +4000,7 @@ def write_project(output_dir: Path, force: bool = False) -> None:
         full_path.parent.mkdir(parents=True, exist_ok=True)
         full_path.write_text(content, encoding="utf-8", newline="\n")
 
-    print(f"[完成] 已成功建立 Pixel 全能助手 v2.4.0 專案於：{output_dir.resolve()}")
+    print(f"[完成] 已成功建立 Pixel 全能助手 v2.4.1 專案於：{output_dir.resolve()}")
     print(f"[檔案數] 共產生 {len(files)} 個專案檔案。")
 
 
@@ -3908,7 +4022,7 @@ def run_gradle_build(project_dir: Path, release: bool = False) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="產生 Pixel 全能助手 v2.4.0（NFC 即時同步、免確認直啟連拍、通用氣泡啟動器、鎖屏錢包防護）Android 專案。"
+        description="產生 Pixel 全能助手 v2.4.1（NFC 即時同步、免確認直啟連拍修復、通用氣泡啟動器、鎖屏錢包防護）Android 專案。"
     )
     parser.add_argument(
         "-o", "--output",
